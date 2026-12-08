@@ -86,12 +86,13 @@ function resize() {
   renderer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix();
 }
 addEventListener("resize", resize); resize();
-renderer.setAnimationLoop(() => { controls.update(); placeSun(); syncShadows(); sshadow?.update(); renderer.render(scene, camera); });
+renderer.setAnimationLoop(frame);   // see "Speed" below
 
 // ---------- Splat ----------
 let splat = null, splatName = "";
 async function loadSplat(file) {
   if (splat) { sshadow?.remove(splat); scene.remove(splat); splat.dispose?.(); splat = null; cutSaved.clear(); }
+  clearTimeout(lod.timer); lod.job++; lod.state = "none"; lod.wanted = false; speed.q = 1;
   $("splatInfo").textContent = "Loading " + file.name + "…";
   const bytes = new Uint8Array(await file.arrayBuffer());
   splatName = file.name;
@@ -292,6 +293,101 @@ function wallRect(A, P, depth) {
     roof: "flat", pitch: 40, ridge: "w" };
 }
 
+// ---------- Speed: lighter drawing while the view moves ----------
+// A big scan can take far longer than a sixtieth of a second to draw. So the frame time is watched while the view is
+// moving (orbit, pan, zoom, or a drag in the view), and when frames run slow the picture is made lighter until the
+// movement stops: fewer pixels, and a thinned-out copy of the scan (Spark's level of detail), which is built in the
+// background the first time it is needed. speed.q is how much is kept (1 = everything): it is turned down when frames
+// take over 45 ms and back up when they take under 20 ms. When the view comes to rest the scan is drawn in full
+// again, and after a second and a half with nothing happening it is only redrawn four times a second, which leaves
+// the computer free for the palettes. The tools always read and write the full scan, never the thinned copy, and
+// pictures are always saved in full. Settings has a tick-box to turn all of this off.
+const fullPR = Math.min(devicePixelRatio, 2);
+const speed = { on: true, q: 1, moving: false, lastMove: 0, lastActive: performance.now(), lastDraw: 0, lastFrame: 0,
+  ema: 0, since: 0, pr: fullPR, drag: null, pos: new THREE.Vector3(), quat: new THREE.Quaternion(), fullFrames: 0 };
+const lod = { state: "none", job: 0, timer: 0, wanted: false };   // none → building → ready (or failed)
+// Spark forgets a scan's level-of-detail tree after 3 s out of use and then takes a moment to set it up again, which
+// would be every time the view starts moving. Five minutes keeps it to hand (and still clears superseded copies).
+spark.lodCleanupTimeoutMs = 300000;
+for (const ev of ["pointerdown", "pointermove", "pointerup", "wheel", "keydown", "keyup", "input", "change", "dragover", "drop"])
+  addEventListener(ev, () => { speed.lastActive = performance.now(); }, { capture: true, passive: true });
+// a drag in the view counts as movement once it has gone a few pixels, so plain clicks never soften the picture
+renderer.domElement.addEventListener("pointerdown", (e) => { speed.drag = { x: e.clientX, y: e.clientY, far: false }; }, true);
+addEventListener("pointermove", (e) => { const d = speed.drag; if (d && !d.far && Math.hypot(e.clientX - d.x, e.clientY - d.y) > 4) d.far = true; }, true);
+for (const ev of ["pointerup", "pointercancel"]) addEventListener(ev, () => { speed.drag = null; }, true);
+$("fastMove").onchange = (e) => { speed.on = e.target.checked; };
+
+function frame() {
+  const now = performance.now(), dt = now - speed.lastFrame; speed.lastFrame = now;
+  controls.update();
+  // "moving" means a drag in the view, or the camera turning or shifting by more than about a tenth of a degree this
+  // frame. The long, slowing glide the orbit control adds after you let go soon drops below that, so the picture
+  // sharpens while the view is still drifting to a stop instead of a couple of seconds later.
+  const dPos = speed.pos.distanceTo(camera.position), dAng = speed.quat.angleTo(camera.quaternion);
+  if (dPos > 0 || dAng > 0) { speed.lastActive = now; speed.pos.copy(camera.position); speed.quat.copy(camera.quaternion); }
+  if (dPos > 2e-3 * Math.max(0.5, camera.position.distanceTo(controls.target)) || dAng > 2e-3 || speed.drag?.far) speed.lastMove = now;
+  const moving = speed.on && now - speed.lastMove < 250;
+  if (moving) {
+    if (!speed.moving) { speed.ema = 0; speed.since = now; }   // just started: the slow full frame before doesn't count
+    else if (dt < 10000) speed.ema = speed.ema ? speed.ema * 0.7 + dt * 0.3 : dt;   // (longer than that: the tab was hidden)
+    if (speed.ema && now - speed.since > 400) {
+      if (speed.ema > 45 && speed.q > 0.1) { speed.q = Math.max(0.1, speed.q * Math.min(0.9, Math.max(0.5, 33 / speed.ema))); speed.since = now; speed.ema = 0; }
+      else if (speed.ema < 20 && speed.q < 1) { speed.q = Math.min(1, speed.q * 1.15); speed.since = now; speed.ema = 0; }
+    }
+  }
+  speed.moving = moving;
+  // fewer pixels: down to half the size each way, in steps of an eighth so the drawing surface isn't resized all the time
+  const pr = moving ? Math.max(0.5 * fullPR, Math.round(fullPR * Math.sqrt(speed.q) * 8) / 8) : fullPR;
+  if (pr !== speed.pr) { speed.pr = pr; renderer.setPixelRatio(pr); }
+  // fewer splats: Spark's level of detail, switched on only while moving and only once the thinned copy is ready
+  if (splat) {
+    const n = splat.packedSplats?.numSplats ?? 0, light = moving && speed.q < 0.9;
+    if (light && lod.state === "none" && n > 200000) buildLod();
+    const thin = light && lod.state === "ready";
+    if (thin) spark.lodSplatCount = Math.max(150000, Math.round(n * speed.q));
+    if ((splat.enableLod === true) !== thin) { splat.enableLod = thin; if (!thin) splat.raycastIndices = undefined; }
+  }
+  if (speed.on && now - speed.lastActive > 1500 && now - speed.lastDraw < 250) return;   // at rest: four frames a second
+  speed.lastDraw = now;
+  placeSun(); syncShadows(); sshadow?.update(); renderer.render(scene, camera);
+  // how many frames in a row have been drawn in full (full size, the whole scan): saving a picture waits for this
+  speed.fullFrames = !moving && pr === fullPR && !splat?.enableLod && fullOnScreen() ? speed.fullFrames + 1 : 0;
+}
+// Is the whole scan what Spark has on screen? After the thinned copy is switched off Spark goes on showing it until it
+// has sorted the full scan again, so this counts the splats on screen against the splats the scene holds in full.
+function fullOnScreen() {
+  let want = 0;
+  scene.traverse((o) => { if (o instanceof SplatMesh && o.visible) want += o === splat ? splat.packedSplats?.numSplats ?? 0 : o.numSplats ?? 0; });
+  return (spark.display?.numSplats ?? 0) >= want;
+}
+// Build the thinned-out copy of the scan (in a background worker; the full scan stays as it is).
+async function buildLod() {
+  if (!splat?.createLodSplats || lod.state === "building" || lod.state === "failed") return;
+  const mesh = splat, job = ++lod.job;
+  lod.state = "building"; lod.wanted = true;
+  mesh.enableLod = false;   // (Spark would otherwise switch to the copy the moment it exists)
+  try { await mesh.createLodSplats(); }
+  catch (e) { console.warn("level of detail unavailable", e); if (mesh === splat) lod.state = "failed"; return; }
+  if (mesh !== splat) return;                              // another scan was opened meanwhile
+  lod.state = job === lod.job ? "ready" : "none";          // edited while it was being built: that copy is out of date
+  if (lod.state === "none") scanEdited();
+}
+// Call after writing to the scan's splats (remove, bulge, flatten, undo): the thinned copy no longer matches, so the
+// full scan is drawn until a new copy has been built.
+function scanEdited() {
+  lod.job++;
+  if (lod.state === "ready") lod.state = "none";
+  clearTimeout(lod.timer);
+  if (lod.wanted) lod.timer = setTimeout(buildLod, 1000);
+}
+// Saved pictures are always full detail: full size and every splat. This is true while the view is still being drawn
+// light, or has only just gone back to full. It switches the view back to full, and the caller tries again shortly.
+function settling() {
+  if (speed.fullFrames >= 2) return false;
+  speed.lastMove = 0; speed.drag = null; speed.lastActive = performance.now();
+  return true;
+}
+
 // ---------- Picking ----------
 const ray = new THREE.Raycaster();
 const ndc = new THREE.Vector2();
@@ -300,7 +396,13 @@ function setRay(e) {
   ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
   ray.setFromCamera(ndc, camera);
 }
-function pickSplat() { if (!splat) return null; const h = ray.intersectObject(splat, false); return h[0]?.point.clone() ?? null; }
+function pickSplat() {
+  if (!splat) return null;
+  // always pick against the full scan. If the thinned-out copy is on screen (see "Speed"), Spark would pick against
+  // a coarse 25,000-splat sample of it, so its raycast is pointed back at the full data for this call.
+  if (splat.context?.enableLod?.value && splat.packedSplats?.numSplats) { splat.raycastIndices = { numSplats: splat.packedSplats.numSplats }; splat.context.enableLod.value = false; }
+  const h = ray.intersectObject(splat, false); return h[0]?.point.clone() ?? null;
+}
 function pickPlane(y) {
   const p = new THREE.Vector3();
   return ray.ray.intersectPlane(new THREE.Plane(UP, -y), p) ? p : null;
@@ -959,7 +1061,7 @@ function applyDataCuts() {
       }
     });
   }
-  ps.needsUpdate = true; splat.updateVersion?.(); sshadow?.invalidate();
+  ps.needsUpdate = true; splat.updateVersion?.(); sshadow?.invalidate(); scanEdited();
 }
 const byId = (id) => masses.find((m) => m.id === id);
 function select(id) { selected = id; rebuild(); }
@@ -1626,7 +1728,7 @@ function bulgeClick(dent) {
   updateHud(`· ${dent ? "dent" : "bulge"}: ${idx.length.toLocaleString()} splats moved and turned${fill.length ? `, ${(fill.length / 14).toLocaleString()} added up the sides` : ""} (${secs} s)`);
 }
 function afterBulge() {
-  splat.packedSplats.needsUpdate = true; splat.updateVersion?.(); sshadow?.invalidate();
+  splat.packedSplats.needsUpdate = true; splat.updateVersion?.(); sshadow?.invalidate(); scanEdited();
   if (bulgeMesh) { scene.remove(bulgeMesh); bulgeMesh.dispose?.(); bulgeMesh = null; }
   const total = bulge.strokes.reduce((a, s) => a + s.fill.length / 14, 0);
   if (!total) return;
@@ -1788,7 +1890,9 @@ addEventListener("keyup", (e) => { keys.ctrl = e.ctrlKey || e.metaKey; keys.shif
 
 // ---------- Views and prompt ----------
 $("fov").onchange = (e) => { camera.fov = +e.target.value; camera.updateProjectionMatrix(); };
-function shot(name, showMass) {
+function shot(name, showMass, then, tries = 0) {
+  // wait for the full-detail picture (but not for ever: after 15 s save what there is)
+  if (tries < 150 && settling()) { setTimeout(() => shot(name, showMass, then, tries + 1), 100); return; }
   const vis = [massGroup.visible, grid.visible, markers.visible], op = matMass.opacity;
   const gv = guides.visible, rv = removeGroup.visible; guides.visible = false; removeGroup.visible = false;
   massGroup.visible = showMass; grid.visible = false; markers.visible = false;
@@ -1799,12 +1903,12 @@ function shot(name, showMass) {
   [massGroup.visible, grid.visible, markers.visible] = vis; setOpacity(op); guides.visible = gv; removeGroup.visible = rv;
   if (sel != null) { selected = sel; rebuild(); }
   const a = document.createElement("a"); a.href = url; a.download = name; a.click();
+  then?.();
 }
 const stem = () => (splatName.replace(/\.[^.]+$/, "") || "site") + "-" + new Date().toTimeString().slice(0, 8).replace(/:/g, "");
 $("bPair").onclick = $("bPair2").onclick = () => {
   const s = stem();
-  shot(s + "-1-context.png", false);
-  setTimeout(() => shot(s + "-2-massing.png", true), 150);
+  shot(s + "-1-context.png", false, () => setTimeout(() => shot(s + "-2-massing.png", true), 150));
 };
 $("bShot").onclick = () => shot(stem() + "-view.png", true);
 function updatePrompt() {
@@ -2101,7 +2205,7 @@ $("wDone").onclick = wizClose;
 $("bWiz").onclick = () => (wiz.open && !$("wiz").classList.contains("hidden") ? wizClose() : wizGo(splat ? 1 : 0));
 
 // handle for scripting and tests in the browser console
-window.MassSplat = { THREE, camera, controls, scene, fitSurface, get splat() { return splat; }, get masses() { return masses; }, get groundY() { return groundY; }, get poly() { return poly; }, writeSplat: (...a) => writeSplat(...a), get vcb() { return vcb; }, get level() { return level; }, get work() { return work; }, get wizStep() { return wiz.step; }, healNotes, paint, sampler: () => screenSampler(),
+window.MassSplat = { THREE, camera, controls, scene, spark, speed, lod, fullOnScreen, pickAt: (x, y) => { setRay({ clientX: x, clientY: y }); return pickSplat(); }, fitSurface, get splat() { return splat; }, get masses() { return masses; }, get groundY() { return groundY; }, get poly() { return poly; }, writeSplat: (...a) => writeSplat(...a), get vcb() { return vcb; }, get level() { return level; }, get work() { return work; }, get wizStep() { return wiz.step; }, healNotes, paint, sampler: () => screenSampler(),
   addMass(m) { pushHistory(); const n = { roof: "flat", pitch: 40, ridge: "w", kind: "mass", ...m, id: nextId++ }; masses.push(n); rebuild(); return n.id; },
   setMat(id, mat) { const m = byId(id); if (m) { m.mat = mat; rebuild(); updatePrompt(); } }, MATS };
 wizGo(0);

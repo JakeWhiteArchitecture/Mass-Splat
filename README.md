@@ -13,6 +13,7 @@ Built by Jake White Architecture.
 **Bring in the site**
 - Opens `.ply`, `.spz`, `.splat` and `.ksplat` Gaussian splats (for example, a phone capture from Niantic Scaniverse, Polycam or Luma).
 - An import wizard walks you through five steps: open the capture, flip it the right way up, level it from three ground points, set the ground (level 0), and set the scale from something of known length (a door, a wall, a gate).
+- **Big scans:** when a scan is slow to draw, MassSplat shows a lighter version while the view is moving (fewer pixels, and a thinned-out copy of the scan) and goes back to the full scan when it stops. It only does this if frames are actually running slow. Saved pictures are always full detail. Settings has a tick-box to turn it off.
 - Pick any surface in the scan (S). MassSplat fits a plane to it and reports whether it is level, upright or sloping. If it is close to level or upright, it asks whether to build square to the world or follow the slope.
 
 **Splat palette (editing the scan)**
@@ -94,6 +95,7 @@ It can also be hosted on GitHub Pages as it is: turn on Pages for the `main` bra
 - Upright splits need a flat-roofed mass. Tilted masses cannot be split yet.
 - Tolerances for "upright" surfaces default to 2°. Real walls in scans are often rougher, so 10° may suit better (Settings).
 - Bulge and flatten scan every splat on each click: about 0.3 s on a 0.8 million splat scan, slower on much bigger ones.
+- The lighter drawing for big scans speeds up orbiting, panning, zooming and dragging. It does not speed up opening a scan or the tools above. The thinned-out copy is built in the background the first time it is needed (a few seconds per million splats), and again after each edit to the scan, so the first slow orbit gets faster part-way through.
 - Path-traced still renders and splat-matched lighting are not built yet.
 
 ---
@@ -118,7 +120,7 @@ Scans (`*.spz`, `*.ply`, `*.splat`, `*.ksplat`) are ignored by git, since they a
 
 **Scripting handle**
 
-`window.MassSplat` is exposed for scripted testing (camera, controls, scene, masses, addMass, setMat and so on). Playwright scripts drive it for screenshots and videos.
+`window.MassSplat` is exposed for scripted testing (camera, controls, scene, masses, addMass, setMat and so on; `speed` and `lod` show what the lighter drawing is doing). Playwright scripts drive it for screenshots and videos.
 
 **Ideas for what next**
 - Polyline split
