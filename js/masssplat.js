@@ -1,9 +1,17 @@
-import * as THREE from "three";
-import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { GLTFExporter } from "three/addons/exporters/GLTFExporter.js";
-import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
-import { SparkShadow } from "spark-shadow";
-import { SparkRenderer, SplatMesh, PackedSplats, SplatEdit, SplatEditSdf, SplatEditSdfType, SplatEditRgbaBlendMode } from "@sparkjsdev/spark";
+// MassSplat. This file is loaded as an ordinary script, not as type="module", so that the page still works when
+// index.html is opened straight from disk: browsers refuse to load a module file from a file:// page. The libraries
+// are therefore brought in with import() here; the versions are pinned in the import map in index.html.
+(async () => {
+"use strict";
+const [THREE, { OrbitControls }, { GLTFExporter }, { RoomEnvironment }, { SparkShadow },
+  { SparkRenderer, SplatMesh, PackedSplats, SplatEdit, SplatEditSdf, SplatEditSdfType, SplatEditRgbaBlendMode }] = await Promise.all([
+  import("three"),
+  import("three/addons/controls/OrbitControls.js"),
+  import("three/addons/exporters/GLTFExporter.js"),
+  import("three/addons/environments/RoomEnvironment.js"),
+  import("spark-shadow"),
+  import("@sparkjsdev/spark"),
+]);
 
 const $ = (id) => document.getElementById(id);
 const view = $("view"), hud = $("hud");
@@ -2098,3 +2106,4 @@ window.MassSplat = { THREE, camera, controls, scene, fitSurface, get splat() { r
   setMat(id, mat) { const m = byId(id); if (m) { m.mat = mat; rebuild(); updatePrompt(); } }, MATS };
 wizGo(0);
 setDock("scan", true);   // starts on the scan tools, with the import wizard
+})();

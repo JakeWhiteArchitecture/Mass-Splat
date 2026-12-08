@@ -2,7 +2,7 @@
 
 From site visit to concept image, fast. MassSplat loads a Gaussian splat of a real site, lets you clean it up, and lets you sketch building masses inside it, SketchUp style. It then exports a matched view pair and a written prompt for an image model (Nano Banana, ChatGPT images and similar) to turn into a photoreal concept.
 
-It is a plain web page: one HTML file, one stylesheet and one script. There is no install and no build step: serve the folder, open it in a browser and drop a splat on it.
+It is a plain web page: one HTML file, one stylesheet and one script. There is no install and no build step: open it in a browser and drop a splat on it.
 
 Built by Jake White Architecture.
 
@@ -54,22 +54,19 @@ Built by Jake White Architecture.
 
 ## Running it
 
-MassSplat needs to be served over http, either from a web host or from a small local server. Double-clicking `index.html` will not work: browsers block a page opened straight from disk from loading its script file.
+1. Open `index.html` in a current desktop browser (Chrome, Edge or Firefox). Keep the `css` and `js` folders next to it. A graphics card helps but is not essential.
+2. It loads three.js, Spark and spark-shadow from the jsDelivr CDN, and the textures from GitHub, so it needs an internet connection.
+3. Drop a splat on the page, or use **Choose file…** in the wizard.
 
-**Locally.** In a terminal, from this folder:
+To serve it locally instead of opening the file directly (some browsers restrict local files):
 
 ```bash
 python3 -m http.server 8000
 ```
 
-Then open http://localhost:8000 in a current desktop browser (Chrome, Edge or Firefox). A graphics card helps but is not essential.
+Then open http://localhost:8000 in the browser.
 
-**On GitHub Pages.** The repo can be hosted as it is: turn on Pages for the `main` branch (Settings, Pages) and open the address GitHub gives you.
-
-Either way:
-
-1. It loads three.js, Spark and spark-shadow from the jsDelivr CDN, and the textures from GitHub, so it needs an internet connection.
-2. Drop a splat on the page, or use **Choose file…** in the wizard.
+It can also be hosted on GitHub Pages as it is: turn on Pages for the `main` branch (Settings, Pages) and open the address GitHub gives you.
 
 ---
 
@@ -109,7 +106,7 @@ Either way:
 |---|---|
 | `index.html` | The page: toolbars, palettes, wizard, and the import map that pins the libraries |
 | `css/masssplat.css` | All the styling |
-| `js/masssplat.js` | All the behaviour, in sections marked `// ---------- Name ----------` |
+| `js/masssplat.js` | All the behaviour, in sections marked `// ---------- Name ----------`. Loaded as an ordinary script (not `type="module"`) so the page still works when opened straight from disk |
 | `CREDITS.md` | Third-party credits and licences |
 | `LICENSE` | MIT |
 
