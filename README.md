@@ -1,0 +1,145 @@
+# MassSplat
+
+From site visit to concept image, fast. MassSplat loads a Gaussian splat of a real site, lets you clean it up, and lets you sketch building masses inside it, SketchUp style. It then exports a matched view pair and a written prompt for an image model (Nano Banana, ChatGPT images and similar) to turn into a photoreal concept.
+
+It is a plain web page: one HTML file, one stylesheet and one script. There is no install and no build step: serve the folder, open it in a browser and drop a splat on it.
+
+Built by Jake White Architecture.
+
+---
+
+## What it does
+
+**Bring in the site**
+- Opens `.ply`, `.spz`, `.splat` and `.ksplat` Gaussian splats (for example, a phone capture from Niantic Scaniverse, Polycam or Luma).
+- An import wizard walks you through five steps: open the capture, flip it the right way up, level it from three ground points, set the ground (level 0), and set the scale from something of known length (a door, a wall, a gate).
+- Pick any surface in the scan (S). MassSplat fits a plane to it and reports whether it is level, upright or sloping. If it is close to level or upright, it asks whether to build square to the world or follow the slope.
+
+**Splat palette (editing the scan)**
+- **Remove (R):** draw a box round anything in the way (a sculpture, a car, a shed) and it disappears.
+  - **Heal surfaces:** fills the hole with the surrounding ground. It copies the dominant texture as fine dots, follows the real ground height and fades out beyond the box edge.
+  - **Remove its shadow:** looks for the zone where the removed object's shadow fell and lightens it.
+- **Bulge (B):** push the scan's surface out in a circle, or Shift+click to dent it in.
+  - Set the radius and height in mm. The Edge slider runs from sharp (a flat-topped step) to bell (a smooth bell curve).
+  - Moved splats are turned and stretched to follow the new surface. On steep or tall bulges, extra splats are added up the sides so no holes open.
+- **Flatten (F):** level everything inside the circle to the ground around it, with strength and edge controls.
+- **Clone brush (C):** Photoshop-style. Alt+click a source, then paint over blemishes.
+- **Sun:** set the sun's bearing and elevation and the shadow strength. "Scan casts shadows" is an option, off by default.
+- Bulge, dent and flatten each undo exactly with Ctrl+Z.
+
+**Model palette (SketchUp-style massing)**
+- **Rectangle (D):** click a corner, then type `6000,4500` and Enter for length and width, then a height and Enter. You can click instead of typing at any step.
+- **Line (L):**
+  - Click on the ground to draw a footprint of any shape. Each edge snaps to the red or green axis, or square to the last edge, when it is within 5° of one; otherwise the angle is free.
+  - Hold Shift to lock the direction. Type a length (mm) and Enter at any point, or click. Close by clicking the first corner or pressing Enter, then type or drag the height.
+  - Click a face of an existing mass instead, and the line splits the mass there, so you can push or pull either part.
+- **Draw on ground (G),** and drawing on walls or on the faces of other masses.
+- **Push / pull (V):** drag any face.
+  - **Several faces at once:** Ctrl+click a set of faces, then drag one of them. All of them move out together, each along its own direction, and the corners stay closed (mitred). This is how to do a wrap-round canopy.
+  - Shift+drag moves a mass (pieces split from one mass move together). Q and E turn it.
+- **Roofs:** flat, gable, hip or mono-pitch, with pitch and ridge direction.
+- **Materials:** scale-true PBR textures from ambientCG: Corten steel, mirror-polished steel, brushed stainless, zinc, powder-coated metal (any RAL colour), glass, timber cladding, slate, plain clay tiles and limestone.
+  - **Capture site reflections** gives mirror and glass finishes a reflection of the real site.
+- **Shadows:** masses cast shadows onto the real scan (spark-shadow) and onto each other.
+- All sizes are in millimetres. Duplicate, delete, undo, see-through mode, measure (M) and hide all (H) are on the palettes too.
+
+**Output**
+- **Render prompt:** writes a prompt describing the masses, materials and setting.
+- **View pair:** saves two matching images from the current camera, the clean scan and the scan with massing, ready to give an image model.
+- **Image:** saves the current view full screen.
+- **Save / Open:** keeps the project as a `.json` file (masses, remove boxes, settings).
+- **Export .glb:** exports the massing for use in other 3D software.
+
+---
+
+## Running it
+
+MassSplat needs to be served over http, either from a web host or from a small local server. Double-clicking `index.html` will not work: browsers block a page opened straight from disk from loading its script file.
+
+**Locally.** In a terminal, from this folder:
+
+```bash
+python3 -m http.server 8000
+```
+
+Then open http://localhost:8000 in a current desktop browser (Chrome, Edge or Firefox). A graphics card helps but is not essential.
+
+**On GitHub Pages.** The repo can be hosted as it is: turn on Pages for the `main` branch (Settings, Pages) and open the address GitHub gives you.
+
+Either way:
+
+1. It loads three.js, Spark and spark-shadow from the jsDelivr CDN, and the textures from GitHub, so it needs an internet connection.
+2. Drop a splat on the page, or use **Choose file…** in the wizard.
+
+---
+
+## Keyboard
+
+| Key | Tool | Key | Tool |
+|---|---|---|---|
+| Tab | Switch Splat / Model palette | V | Select, push / pull |
+| S | Pick surface | D | Rectangle |
+| R | Remove box | G | Draw on ground |
+| B | Bulge (Shift+click to dent) | L | Line: footprint or split |
+| F | Flatten | M | Measure |
+| C | Clone brush | H | Hide all massing |
+| [ ] | Brush radius | Q / E | Turn a mass |
+| Ctrl+Z | Undo | Del | Delete |
+| Shift (drawing) | Lock direction | Enter (drawing) | Apply typed size / close |
+| Esc | Cancel | Double-click | Orbit round that point |
+
+---
+
+## Limits
+
+- Footprints drawn with the line tool have flat roofs only.
+- The line tool splits rectangular masses only, along a line parallel to an edge.
+- Upright splits need a flat-roofed mass. Tilted masses cannot be split yet.
+- Tolerances for "upright" surfaces default to 2°. Real walls in scans are often rougher, so 10° may suit better (Settings).
+- Bulge and flatten scan every splat on each click: about 0.3 s on a 0.8 million splat scan, slower on much bigger ones.
+- Path-traced still renders and splat-matched lighting are not built yet.
+
+---
+
+## Working on it
+
+**Files**
+
+| File | What it holds |
+|---|---|
+| `index.html` | The page: toolbars, palettes, wizard, and the import map that pins the libraries |
+| `css/masssplat.css` | All the styling |
+| `js/masssplat.js` | All the behaviour, in sections marked `// ---------- Name ----------` |
+| `CREDITS.md` | Third-party credits and licences |
+| `LICENSE` | MIT |
+
+Scans (`*.spz`, `*.ply`, `*.splat`, `*.ksplat`) are ignored by git, since they are large and may be client material. So are test frames, videos and images saved from the app.
+
+**Dependencies**
+- Library versions are pinned in the import map at the top of `index.html`: three 0.180.0, @sparkjsdev/spark 2.4.0, spark-shadow 0.1.1.
+- Keep them pinned and update deliberately, since Spark's packed-splat format is written to directly by the bulge, flatten and remove tools.
+
+**Scripting handle**
+
+`window.MassSplat` is exposed for scripted testing (camera, controls, scene, masses, addMass, setMat and so on). Playwright scripts drive it for screenshots and videos.
+
+**Ideas for what next**
+- Polyline split
+- Pitched roofs on drawn footprints
+- Spatial index for faster sculpting
+- A path-traced "Render still" button (three-gpu-pathtracer)
+- Archicad IFC import for placing an existing proposal
+
+---
+
+## Credits and licences
+
+| Part | By | Licence |
+|---|---|---|
+| [Spark](https://github.com/sparkjsdev/spark) splat renderer | World Labs Technologies | MIT |
+| [three.js](https://github.com/mrdoob/three.js) | three.js authors | MIT |
+| [spark-shadow](https://github.com/hh-hang/spark-shadow) | hh-hang | MIT |
+| PBR textures: Rust008, Metal009, Metal032, WoodSiding007, RoofingTiles012A, RoofingTiles013A, Rock004 | [ambientCG](https://ambientcg.com) (served from a GitHub mirror) | CC0 |
+| Test scan: `hornedlizard.spz` (used for testing, not kept in this repo) | [Niantic Labs, spz repo](https://github.com/nianticlabs/spz) | MIT |
+
+Credits are also shown in the app (Credits, top bar). MassSplat itself is released under the MIT licence: see `LICENSE`.
