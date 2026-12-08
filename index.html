@@ -1,0 +1,2402 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MassSplat</title>
+<style>
+  :root { --bg:#14161a; --bar:#1c1f25; --bar2:#23272e; --line:#323741; --text:#e4e6ea; --dim:#8d949e; --acc:#f08a24; --rm:#e0453a; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:100%; overflow:hidden; background:var(--bg); color:var(--text);
+    font:13px/1.35 system-ui, -apple-system, "Segoe UI", sans-serif; user-select:none; }
+  #view { position:fixed; inset:0; }
+  canvas { display:block; }
+  .hidden { display:none !important; }
+  button { font:inherit; color:var(--text); cursor:pointer; }
+  input, select { font:inherit; color:var(--text); background:#111317; border:1px solid var(--line); border-radius:4px; padding:3px 6px; }
+  input[type=number] { width:74px; text-align:right; }
+  input[type=range] { width:140px; accent-color:var(--acc); }
+
+  /* top bar */
+  #top { position:fixed; top:0; left:0; right:0; height:38px; display:flex; align-items:center; gap:2px; padding:0 8px;
+    background:var(--bar); border-bottom:1px solid var(--line); z-index:5; }
+  #brand { font-weight:700; letter-spacing:.02em; margin-right:12px; }
+  #brand b { color:var(--acc); }
+  .tb { display:flex; align-items:center; gap:6px; background:none; border:0; border-radius:5px; padding:5px 8px; color:var(--dim); }
+  .tb:hover { background:var(--bar2); color:var(--text); }
+  .tb svg { width:17px; height:17px; }
+  #splatInfo { margin-left:auto; color:var(--dim); font-size:12px; }
+  #surfInfo { margin-left:14px; font-size:12px; padding:3px 8px; border-radius:10px; background:var(--bar2); color:var(--text); }
+
+  /* bottom toolbar */
+  #tools { position:fixed; bottom:12px; left:50%; transform:translateX(-50%); display:flex; align-items:center; gap:2px;
+    padding:5px; background:var(--bar); border:1px solid var(--line); border-radius:9px; box-shadow:0 6px 24px rgba(0,0,0,.45); z-index:5; }
+  .seg { display:flex; background:var(--bar2); border-radius:6px; padding:2px; }
+  .seg button { background:none; border:0; border-radius:4px; padding:7px 10px; color:var(--dim); font:600 12px system-ui; }
+  .seg button.on { background:var(--acc); color:#111; }
+  body[data-dock=scan] .tool[data-dock=model], body[data-dock=model] .tool[data-dock=scan] { display:none; }
+  .sep { width:1px; height:26px; background:var(--line); margin:0 5px; }
+  .tool { position:relative; width:38px; height:38px; display:grid; place-items:center; background:none; border:0; border-radius:6px; color:var(--text); }
+  .tool:hover { background:var(--bar2); }
+  .tool.on { background:var(--acc); color:#111; }
+  .tool.rm.on { background:var(--rm); color:#fff; }
+  .tool svg { width:21px; height:21px; }
+  .tool kbd { position:absolute; right:2px; bottom:1px; font:600 9px system-ui; opacity:.55; }
+  .tool[data-tip]:hover::after { content:attr(data-tip); position:absolute; bottom:46px; left:50%; transform:translateX(-50%);
+    white-space:nowrap; background:#0d0f12; color:var(--text); padding:4px 8px; border-radius:4px; font-size:12px; pointer-events:none; }
+
+  /* command line */
+  #hud { position:fixed; bottom:66px; left:50%; transform:translateX(-50%); max-width:min(760px,90vw); padding:5px 11px;
+    background:rgba(16,18,22,.88); border-radius:5px; color:var(--text); font-size:12.5px; pointer-events:none; z-index:4; text-align:center; }
+  #hud:empty { display:none; }
+
+  /* floating cards */
+  .card { position:fixed; background:var(--bar); border:1px solid var(--line); border-radius:8px; box-shadow:0 8px 28px rgba(0,0,0,.5); z-index:6; }
+  .card h3 { margin:0; font-size:11px; letter-spacing:.06em; text-transform:uppercase; color:var(--dim); font-weight:600; }
+  .f { display:flex; align-items:center; justify-content:space-between; gap:10px; margin:5px 0; }
+  .f span { color:var(--dim); }
+  #props { top:50px; right:12px; width:224px; padding:10px 12px; }
+  #mInfo { color:var(--dim); font-size:12px; margin-top:6px; }
+  .pop { bottom:66px; padding:10px 12px; width:270px; }
+  .pop textarea { width:100%; height:118px; resize:vertical; background:#111317; color:var(--text); border:1px solid var(--line);
+    border-radius:4px; font:12px/1.35 system-ui; padding:6px; }
+  .btn { background:var(--bar2); border:1px solid var(--line); border-radius:5px; padding:5px 10px; }
+  .btn:hover { border-color:#4c525e; }
+  .btn.pri { background:var(--acc); border-color:var(--acc); color:#111; font-weight:600; }
+  .row { display:flex; gap:6px; margin-top:8px; }
+  .row .btn { flex:1; }
+
+  /* import wizard */
+  #wiz { top:52px; left:12px; width:300px; padding:14px 16px 12px; }
+  #wiz .dots { display:flex; gap:5px; margin:0 0 10px; }
+  #wiz .dots i { flex:1; height:3px; border-radius:2px; background:var(--line); }
+  #wiz .dots i.on { background:var(--acc); }
+  #wiz h2 { margin:0 0 6px; font-size:16px; }
+  #wiz p { margin:0 0 10px; color:var(--dim); }
+  #wiz .big { font-size:22px; font-weight:700; margin:4px 0 8px; }
+  #wiz .nav { display:flex; gap:6px; margin-top:12px; }
+  #wiz .nav .sp { flex:1; }
+  #dz { border:1.5px dashed #4a505b; border-radius:7px; padding:18px 10px; text-align:center; color:var(--dim); margin-bottom:8px; }
+  .chips { display:flex; flex-wrap:wrap; gap:5px; margin:6px 0; }
+  .chip { padding:3px 8px; border-radius:10px; background:var(--bar2); font-size:12px; }
+  .chip.ok { background:#1f3a2a; color:#9fe0b4; }
+  .link { background:none; border:0; color:var(--dim); text-decoration:underline; padding:0; }
+
+  #drop { position:fixed; inset:38px 0 0 0; display:flex; align-items:center; justify-content:center; color:#5d6470;
+    font-size:15px; pointer-events:none; }
+
+  /* hide all */
+  body.clean #top, body.clean #tools, body.clean #hud, body.clean .card { display:none !important; }
+  #cleanTip { position:fixed; right:12px; bottom:12px; padding:4px 9px; border-radius:5px; background:rgba(16,18,22,.6);
+    color:#aab; font-size:11px; display:none; z-index:7; }
+  body.clean #cleanTip { display:block; }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/",
+  "@sparkjsdev/spark": "https://cdn.jsdelivr.net/npm/@sparkjsdev/spark@2.4.0/dist/spark.module.js",
+  "spark-shadow": "https://cdn.jsdelivr.net/npm/spark-shadow@0.1.1/dist/index.js"
+} }
+</script>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute">
+  <defs>
+    <g id="i-open" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M3 6.5h6l2 2h10v10.5H3z"/></g>
+    <g id="i-proj" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M6 3h9l4 4v14H6z"/><path d="M15 3v4h4M9 12h7M9 16h7"/></g>
+    <g id="i-save" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M4 3h13l3 3v15H4z"/><path d="M8 3v5h8V3M7 21v-7h10v7"/></g>
+    <g id="i-cube" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5l8 4.5 8-4.5M12 12v9"/></g>
+    <g id="i-wiz" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 20L15 9M13 7l2-2 4 4-2 2z"/><path d="M6 3v3M4.5 4.5h3M19 15v3M17.5 16.5h3"/></g>
+    <g id="i-select" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M4 13h11v7H4z"/><path d="M9.5 13V3M6.5 6l3-3 3 3" stroke-linecap="round"/><path d="M15 13l5-4v7l-5 4"/></g>
+    <g id="i-surface" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M2.5 17l5-5h14l-5 5z"/><circle cx="12" cy="14.5" r="1.6" fill="currentColor"/><path d="M12 3v7M9.5 5.5L12 3l2.5 2.5" stroke-linecap="round"/></g>
+    <g id="i-draw" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M3 14h11v7H3zM3 14l4-4h11l-4 4M18 10v7l-4 4"/></g>
+    <g id="i-ground" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M2 20h20"/><path d="M5 20v-9h9v9" /><path d="M14 11l4-3v12" /></g>
+    <g id="i-remove" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M3 14h11v7H3zM3 14l4-4h11l-4 4M18 10v7l-4 4" stroke-dasharray="2.5 2"/><path d="M7 16l3 3M10 16l-3 3" stroke-linecap="round"/></g>
+    <g id="i-sun" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.5M12 19v2.5M2.5 12H5M19 12h2.5M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M5.3 18.7l1.8-1.8M16.9 7.1l1.8-1.8"/></g>
+    <g id="i-flatten" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M2 18h20"/><path d="M5 14c2-3 4 1 7-2s5 1 7-1" stroke-dasharray="2 1.8"/><path d="M12 3v6M9.5 6.5L12 9l2.5-2.5"/></g>
+    <g id="i-bulge" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M2 18h4c3 0 3-9 6-9s3 9 6 9h4"/><path d="M12 3v3"/></g>
+    <g id="i-line" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M3 8h18v12H3z"/><path d="M3 12.5h18" stroke-dasharray="2.2 1.6"/><path d="M8 4.5l4-2.5 4 2.5" stroke-linecap="round"/></g>
+    <g id="i-measure" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M3 16.5L16.5 3l4.5 4.5L7.5 21z"/><path d="M7 12.5l2 2M10 9.5l2 2M13 6.5l2 2" stroke-linecap="round"/></g>
+    <g id="i-dup" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M8 8h12v12H8z"/><path d="M4 16V4h12"/></g>
+    <g id="i-del" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></g>
+    <g id="i-undo" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></g>
+    <g id="i-ghost" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M2 12s3.8-6.5 10-6.5S22 12 22 12s-3.8 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></g>
+    <g id="i-hide" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></g>
+    <g id="i-gear" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></g>
+    <g id="i-render" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 16l.7 2 2 .7-2 .7-.7 2-.7-2-2-.7 2-.7z"/></g>
+    <g id="i-pair" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M2.5 6h8v12h-8zM13.5 6h8v12h-8z"/><path d="M15.5 15l2-3 2 3z" fill="currentColor"/></g>
+    <g id="i-clone" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"><path d="M9.5 3.5h5v5l3 3h-11l3-3z"/><path d="M5 14h14v3H5zM7 20.5h10"/></g>
+    <g id="i-shot" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M3 8h4l2-3h6l2 3h4v12H3z"/><circle cx="12" cy="13.5" r="3.5"/></g>
+  </defs>
+</svg>
+
+<div id="view">
+  <div id="drop">Drop a Gaussian splat anywhere (.ply .spz .splat .ksplat)</div>
+</div>
+
+<div id="top">
+  <div id="brand">Mass<b>Splat</b></div>
+  <button class="tb" id="bLoad" title="Open a splat"><svg><use href="#i-open"/></svg>Splat</button>
+  <button class="tb" id="bOpen" title="Open a project"><svg><use href="#i-proj"/></svg>Open</button>
+  <button class="tb" id="bSave" title="Save the project"><svg><use href="#i-save"/></svg>Save</button>
+  <button class="tb" id="bGlb" title="Export the massing as .glb"><svg><use href="#i-cube"/></svg>Export .glb</button>
+  <button class="tb" id="bCredits" title="Credits and licences">Credits</button>
+  <input id="file" type="file" class="hidden" accept=".ply,.spz,.splat,.ksplat,.zip,.sog,.rad">
+  <input id="projFile" type="file" accept=".json" class="hidden">
+  <div id="splatInfo">No splat loaded</div>
+  <div id="surfInfo">Plane: level 0.00 m</div>
+</div>
+
+<!-- import wizard -->
+<div id="wiz" class="card">
+  <div class="dots"><i></i><i></i><i></i><i></i><i></i><i></i></div>
+  <section data-step="0">
+    <h2>Open a capture</h2>
+    <div id="dz">Drop a splat here<br><span style="font-size:12px">.ply .spz .splat .ksplat</span></div>
+    <div class="row"><button class="btn pri" id="wOpen">Choose file…</button></div>
+    <div class="row"><button class="link" id="wProj">or open a saved project</button></div>
+  </section>
+  <section data-step="1">
+    <h2>Right way up?</h2>
+    <p>The ground should be at the bottom.</p>
+    <div class="row"><button class="btn" id="wFlip">Flip it</button><button class="btn pri" data-wiz="next">Looks right</button></div>
+  </section>
+  <section data-step="2">
+    <h2>Level it</h2>
+    <p>Click three points on the ground, well apart.</p>
+    <div class="big" id="wLevelCount">0 / 3</div>
+    <div class="f"><span>Turn</span><input id="rotY" type="range" min="-180" max="180" step="0.5" value="0"></div>
+    <div class="f"><span>Tilt X</span><input id="tiltX" type="range" min="-20" max="20" step="0.1" value="0"></div>
+    <div class="f"><span>Tilt Z</span><input id="tiltZ" type="range" min="-20" max="20" step="0.1" value="0"></div>
+  </section>
+  <section data-step="3">
+    <h2>Set the ground</h2>
+    <p>Click the ground where the building sits. It becomes level 0.</p>
+  </section>
+  <section data-step="4">
+    <h2>Scale</h2>
+    <p>Click both ends of something you know: a door height, a wall, a gate.</p>
+    <div id="calBox">
+      <div class="f"><span>Measured</span><b id="calMeasured">–</b></div>
+      <div class="f"><span>True length (m)</span><input id="calTrue" type="number" step="0.01"></div>
+      <div class="row"><button class="btn pri" id="bCal">Apply scale</button></div>
+    </div>
+  </section>
+  <section data-step="5">
+    <h2>Ready</h2>
+    <div class="chips" id="wSummary"></div>
+    <div class="row"><button class="btn pri" id="wDone">Start massing</button></div>
+  </section>
+  <div class="nav"><button class="btn" data-wiz="back">Back</button><span class="sp"></span><button class="btn" data-wiz="skip">Skip</button></div>
+</div>
+
+<!-- selected mass -->
+<div id="selBox" class="card hidden" style="top:50px;right:12px;width:224px;padding:10px 12px">
+  <h3 id="selTitle">Mass</h3>
+  <div class="f"><span>Length (mm)</span><input id="mW" type="number" step="50"></div>
+  <div class="f"><span>Width (mm)</span><input id="mD" type="number" step="50"></div>
+  <div class="f"><span>Height (mm)</span><input id="mH" type="number" step="50"></div>
+  <div class="f"><span>Base (mm)</span><input id="mB" type="number" step="50"></div>
+  <div class="f"><span>Turn °</span><input id="mR" type="number" step="1"></div>
+  <div class="f"><span>Walls</span><select id="mMat"></select></div>
+  <div class="f hidden" id="colorRow"><span>Colour</span><input type="color" id="mColor" value="#383e42"></div>
+  <div class="f"><span>Texture repeat (m)</span><input id="mTex" type="number" step="0.1" min="0.1"></div>
+  <div id="roofRows">
+    <div class="f"><span>Roof finish</span><select id="mRoofMat"></select></div>
+    <div class="f"><span>Roof</span><select id="mRoof"><option value="flat">Flat</option><option value="gable">Gable</option><option value="hip">Hip</option><option value="mono">Mono-pitch</option></select></div>
+    <div class="f"><span>Pitch °</span><input id="mP" type="number" step="1"></div>
+    <div class="f"><span>Ridge</span><select id="mRidge"><option value="w">Along length</option><option value="d">Along width</option></select></div>
+  </div>
+  <div class="f hidden" id="healRow"><span>Heal surfaces</span><input type="checkbox" id="mHeal" checked></div>
+  <div class="f hidden" id="shadowRow"><span>Remove its shadow</span><input type="checkbox" id="mShadow"></div>
+  <div id="mInfo"></div>
+</div>
+
+<!-- settings popover -->
+<div id="popBulge" class="card pop hidden" style="top:50px; right:12px; bottom:auto; width:250px">
+  <h3 id="bgTitle">Bulge</h3>
+  <div class="f"><span>Radius (mm)</span><input id="bgR" type="number" step="50" min="20" value="300"></div>
+  <div class="f" id="bgHRow"><span>Height (mm)</span><input id="bgH" type="number" step="10" min="1" value="100"></div>
+  <div class="f hidden" id="bgKRow"><span>Strength</span><input id="bgK" type="range" min="0.05" max="1" step="0.05" value="0.8"></div>
+  <div class="f"><span>Edge</span><span style="font-size:11px">sharp</span><input id="bgS" type="range" min="0" max="1" step="0.05" value="0.6" style="width:90px"><span style="font-size:11px">bell</span></div>
+  <div id="bgHelp" style="color:var(--dim); font-size:11.5px">Click to bulge · Shift+click to dent · [ ] radius · Ctrl+Z undoes</div>
+</div>
+<div id="popSun" class="card pop hidden">
+  <h3>Sun and shadows</h3>
+  <div class="f"><span>Sun bearing °</span><input id="sunAz" type="range" min="0" max="360" step="1" value="210"></div>
+  <div class="f"><span>Sun height °</span><input id="sunEl" type="range" min="5" max="85" step="1" value="38"></div>
+  <div class="f"><span>Shadows</span><input type="checkbox" id="sunShadows" checked></div>
+  <div class="f"><span>Shadow strength</span><input id="shStrength" type="range" min="0.2" max="1" step="0.05" value="0.6"></div>
+  <div class="f"><span>Scan casts shadows</span><input type="checkbox" id="scanShadows"></div>
+  <div class="row"><button class="btn" id="bEnv">Capture site reflections</button></div>
+</div>
+<div id="popSettings" class="card pop hidden">
+  <h3>Settings</h3>
+  <div class="f"><span>Snap (mm)</span><input id="snap" type="number" step="10" min="0" value="50"></div>
+  <div class="f"><span>Massing opacity</span><input id="opacity" type="range" min="0.15" max="1" step="0.05" value="1"></div>
+  <div class="f"><span>Field of view °</span><input id="fov" type="number" min="15" max="110" step="1" value="55"></div>
+  <div class="f"><span>Counts as level within °</span><input id="tolH" type="number" min="1" max="30" step="1" value="15"></div>
+  <div class="f"><span>Counts as plumb within °</span><input id="tolV" type="number" min="0.5" max="20" step="0.5" value="2"></div>
+  <div class="row"><button class="btn" id="askReset">Ask again about slopes</button></div>
+</div>
+
+<!-- render popover -->
+<div id="popRender" class="card pop hidden" style="width:320px">
+  <h3>Render prompt</h3>
+  <div class="f"><span>Materials</span><input id="mats" type="text" style="width:190px" value="red multi stock brick, plain clay roof tiles, white timber windows"></div>
+  <textarea id="prompt" readonly></textarea>
+  <div class="row"><button class="btn" id="bCopy">Copy prompt</button><button class="btn pri" id="bPair2">Save view pair</button></div>
+</div>
+
+<div id="ask" class="card hidden" style="left:50%;top:38%;transform:translate(-50%,-50%);width:300px;padding:14px 16px">
+  <h2 id="askTitle" style="margin:0 0 6px;font-size:15px">Ground slopes 4°</h2>
+  <p id="askNote" style="margin:0 0 10px;color:var(--dim)"></p>
+  <div class="row"><button class="btn pri" id="askSquare">Build level</button><button class="btn" id="askFollow">Follow the slope</button></div>
+  <label style="display:flex;gap:6px;align-items:center;margin-top:10px;color:var(--dim)"><input type="checkbox" id="askRemember"> Don't ask again</label>
+</div>
+<div id="credits" class="card hidden" style="left:50%;top:50%;transform:translate(-50%,-50%);width:440px;max-height:80vh;overflow:auto;padding:14px 18px">
+  <h2 style="margin:0 0 8px;font-size:16px">Credits</h2>
+  <p style="color:var(--dim);margin:0 0 8px">Textures from <a href="https://ambientcg.com" target="_blank" style="color:var(--acc)">ambientCG</a> (CC0 public domain), loaded from the
+    <a href="https://github.com/zuujis-cc0" target="_blank" style="color:var(--acc)">zuujis-cc0</a> GitHub mirror. If they help you, consider supporting ambientCG.</p>
+  <div id="creditList" style="font-size:12px;line-height:1.6"></div>
+  <p style="color:var(--dim);margin:10px 0 0;font-size:12px">Built with <a href="https://threejs.org" target="_blank" style="color:var(--acc)">three.js</a> (MIT, © three.js authors) and
+    <a href="https://sparkjs.dev" target="_blank" style="color:var(--acc)">Spark</a> (MIT, © World Labs Technologies). Shadows: <a href="https://github.com/hh-hang/spark-shadow" target="_blank" style="color:var(--acc)">spark-shadow</a> (MIT, hh-hang). Scans you load stay yours: credit their authors when you share images.</p>
+  <div class="row"><button class="btn" id="bCreditsClose">Close</button></div>
+</div>
+<div id="hud"></div>
+
+<div id="tools">
+  <div class="seg" title="Tab switches"><button data-setdock="scan">Splat</button><button data-setdock="model">Model</button></div>
+  <div class="sep"></div>
+  <button class="tool" id="bWiz" data-dock="scan" data-tip="Import wizard"><svg><use href="#i-wiz"/></svg></button>
+  <button class="tool" data-mode="surface" data-tip="Pick surface"><svg><use href="#i-surface"/></svg><kbd>S</kbd></button>
+  <button class="tool rm" data-mode="remove" data-dock="scan" data-tip="Remove: box out part of the scan"><svg><use href="#i-remove"/></svg><kbd>R</kbd></button>
+  <button class="tool" data-mode="bulge" data-dock="scan" data-tip="Bulge: push the scan's surface out (Shift: in)"><svg><use href="#i-bulge"/></svg><kbd>B</kbd></button>
+  <button class="tool" data-mode="flatten" data-dock="scan" data-tip="Flatten: level out bumps in the scan's surface"><svg><use href="#i-flatten"/></svg><kbd>F</kbd></button>
+  <button class="tool" data-mode="clone" data-dock="scan" data-tip="Clone brush: copy one part of the surface over another"><svg><use href="#i-clone"/></svg><kbd>C</kbd></button>
+  <button class="tool" data-mode="select" data-dock="model" data-tip="Select · push / pull · Ctrl+click several faces to push them together"><svg><use href="#i-select"/></svg><kbd>V</kbd></button>
+  <button class="tool" data-mode="draw" data-dock="model" data-tip="Draw mass"><svg><use href="#i-draw"/></svg><kbd>D</kbd></button>
+  <button class="tool" id="bWorkGround" data-dock="model" data-tip="Draw on ground"><svg><use href="#i-ground"/></svg><kbd>G</kbd></button>
+  <button class="tool" data-mode="line" data-dock="model" data-tip="Line: draw a footprint of any shape on the ground, or split a face of a mass"><svg><use href="#i-line"/></svg><kbd>L</kbd></button>
+  <button class="tool" data-mode="measure" data-tip="Measure"><svg><use href="#i-measure"/></svg><kbd>M</kbd></button>
+  <div class="sep"></div>
+  <button class="tool" id="bDup" data-dock="model" data-tip="Duplicate"><svg><use href="#i-dup"/></svg></button>
+  <button class="tool" id="bDel" data-dock="model" data-tip="Delete"><svg><use href="#i-del"/></svg><kbd>Del</kbd></button>
+  <button class="tool" id="bUndo" data-tip="Undo"><svg><use href="#i-undo"/></svg><kbd>^Z</kbd></button>
+  <div class="sep"></div>
+  <button class="tool" id="bGhost" data-dock="model" data-tip="See through the massing"><svg><use href="#i-ghost"/></svg></button>
+  <button class="tool" id="bHide" data-tip="Hide all"><svg><use href="#i-hide"/></svg><kbd>H</kbd></button>
+  <button class="tool" data-pop="popSun" data-dock="scan" data-tip="Sun angle and shadows"><svg><use href="#i-sun"/></svg></button>
+  <button class="tool" data-pop="popSettings" data-tip="Settings"><svg><use href="#i-gear"/></svg></button>
+  <div class="sep"></div>
+  <button class="tool" data-pop="popRender" data-tip="Render prompt"><svg><use href="#i-render"/></svg></button>
+  <button class="tool" id="bPair" data-tip="Save view pair for an image model"><svg><use href="#i-pair"/></svg></button>
+  <button class="tool" id="bShot" data-tip="Save this view as an image"><svg><use href="#i-shot"/></svg></button>
+</div>
+<div id="cleanTip">H or Esc to show the interface</div>
+
+<script type="module">
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { GLTFExporter } from "three/addons/exporters/GLTFExporter.js";
+import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
+import { SparkShadow } from "spark-shadow";
+import { SparkRenderer, SplatMesh, PackedSplats, SplatEdit, SplatEditSdf, SplatEditSdfType, SplatEditRgbaBlendMode } from "@sparkjsdev/spark";
+
+const $ = (id) => document.getElementById(id);
+const view = $("view"), hud = $("hud");
+const UP = new THREE.Vector3(0, 1, 0);
+
+// ---------- Scene ----------
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+view.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x202329);
+const camera = new THREE.PerspectiveCamera(55, 1, 0.02, 3000);
+camera.position.set(12, 8, 14);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+const spark = new SparkRenderer({ renderer });
+scene.add(spark);
+
+// sky fill kept low and the sun strong, so faces turned from the sun, and faces in another mass's shadow, read dark
+scene.add(new THREE.HemisphereLight(0xffffff, 0x8a8a80, 0.55));
+const sun = new THREE.DirectionalLight(0xffffff, 2.8);
+sun.position.set(30, 50, 20);
+// Sun shadows. Masses on masses: three.js's own shadow map (it knows which way each face points, so faces turned from
+// the sun aren't darkened twice). Masses onto the scan: spark-shadow (MIT, by hh-hang), which shades the real ground
+// splat by splat. The scan can also throw shadows itself (Settings), off by default: it shades its own splats too,
+// which speckles a scan that already has its daylight baked in.
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.02;
+sun.shadow.intensity = 0.6; sun.shadow.radius = 3; sun.shadow.bias = -0.002;   // a larger bias: splats are fuzzy, and a small one speckles
+let sshadow = null;
+const shadowRegs = new Set();
+// keep spark-shadow's list in step with what's in the scene: every mass face casts and receives; the heal and clone
+// patches only receive (they lie flat on the ground)
+function syncShadows() {
+  if (!sshadow) return;
+  const want = new Set();
+  massGroup.traverse((o) => {
+    if (!o.isMesh || !o.geometry || o.userData.noShadow) return;
+    // a mirror's look is its reflection, which doesn't dim in shade: a shadow layer over it would only grey it out
+    want.add(o);
+  });
+  for (const pm of [healMesh, paintMesh]) if (pm && pm.parent) { pm.castShadow = false; pm.receiveShadow = true; want.add(pm); }
+  for (const o of shadowRegs) if (!want.has(o)) { sshadow.remove(o); shadowRegs.delete(o); }
+  for (const o of want) if (!shadowRegs.has(o)) {
+    if (o.isMesh && !o.isSplatMesh && o.castShadow === undefined) o.castShadow = true;
+    try { sshadow.add(o); shadowRegs.add(o); } catch (e) { o.userData.noShadow = true; }
+  }
+  // spark-shadow also lays a shadow film over each mass; three.js already shades the masses properly, so the film
+  // is kept but drawn invisibly
+  for (const o of shadowRegs) if (o.isMesh) for (const c of o.children) if (c.name === "SparkShadowReceiver" && c.material.colorWrite) c.material.colorWrite = false;
+}
+scene.add(sun.target);
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;   // neutral reflections until you capture the site
+scene.environmentIntensity = 0.3;
+scene.add(sun);
+
+let level = 0;   // the horizontal plane new masses are drawn on (m)
+let groundY = 0; // the ground, set by the import wizard
+const grid = new THREE.GridHelper(60, 60, 0x5a6070, 0x3a3f48);
+grid.material.transparent = true; grid.material.opacity = 0.5;
+scene.add(grid);
+const massGroup = new THREE.Group(); scene.add(massGroup);
+const removeGroup = new THREE.Group(); scene.add(removeGroup);
+// Remove boxes hide the splats inside them: one edit, one box-shaped region per remove box, opacity multiplied to 0.
+const cutEdit = new SplatEdit({ rgbaBlendMode: SplatEditRgbaBlendMode.MULTIPLY, softEdge: 0.02 });
+scene.add(cutEdit);
+const markers = new THREE.Group(); scene.add(markers);
+
+function resize() {
+  const w = view.clientWidth, h = view.clientHeight;
+  renderer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix();
+}
+addEventListener("resize", resize); resize();
+renderer.setAnimationLoop(() => { controls.update(); placeSun(); syncShadows(); sshadow?.update(); renderer.render(scene, camera); });
+
+// ---------- Splat ----------
+let splat = null, splatName = "";
+async function loadSplat(file) {
+  if (splat) { sshadow?.remove(splat); scene.remove(splat); splat.dispose?.(); splat = null; cutSaved.clear(); }
+  $("splatInfo").textContent = "Loading " + file.name + "…";
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  splatName = file.name;
+  splat = new SplatMesh({ fileBytes: bytes, fileName: file.name, raycastable: true });
+  // Trained PLY/SPLAT files usually come y-down (upside down here); Niantic/Scaniverse SPZ files come y-up.
+  if (!/\.spz$/i.test(file.name)) splat.quaternion.set(1, 0, 0, 0);
+  scene.add(splat);
+  try { await splat.initialized; } catch (e) { $("splatInfo").textContent = "Could not read that file: " + e.message; return; }
+  try {
+    if (!sshadow) sshadow = new SparkShadow({ renderer, light: sun, alphaThreshold: 0.35 });
+    splat.castShadow = $("scanShadows").checked; splat.receiveShadow = true; sshadow.add(splat);
+  } catch (e) { console.warn("spark-shadow unavailable", e); sshadow = null; }
+  $("drop").classList.add("hidden");
+  $("splatInfo").textContent = `${file.name} · ${splat.packedSplats?.numSplats?.toLocaleString?.() ?? ""} splats`;
+  resetSliders();
+  if (pendingSplatState) { applySplatState(pendingSplatState); pendingSplatState = null; wizGo(5); }
+  else { frameSplat(); wizGo(1); }
+}
+function frameSplat() {
+  // Frame the dense middle of the capture, not its far-off splats: Niantic and similar captures wrap the scene
+  // in a background sphere a couple of hundred metres out, and a bounding box would put the camera outside it.
+  splat.updateMatrixWorld(true);
+  const xs = [], ys = [], zs = [], n = splat.packedSplats?.numSplats ?? 0, step = Math.max(1, Math.floor(n / 20000));
+  try {
+    splat.packedSplats.forEachSplat((i, c) => { if (i % step === 0) { xs.push(c.x); ys.push(c.y); zs.push(c.z); } });
+  } catch (e) { /* fall back to the box below */ }
+  let c, r;
+  if (xs.length > 10) {
+    const med = (a) => a.slice().sort((p, q) => p - q)[a.length >> 1];
+    const m = new THREE.Vector3(med(xs), med(ys), med(zs));
+    const d = xs.map((x, i) => Math.hypot(x - m.x, ys[i] - m.y, zs[i] - m.z)).sort((p, q) => p - q);
+    r = d[Math.floor(d.length * 0.4)] * splat.scale.x || 5;
+    c = m.applyMatrix4(splat.matrixWorld);
+  } else {
+    const box = splat.getBoundingBox(true).clone().applyMatrix4(splat.matrixWorld);
+    c = box.getCenter(new THREE.Vector3()); r = box.getSize(new THREE.Vector3()).length() / 2 || 5;
+  }
+  controls.target.copy(c);
+  camera.position.copy(c).add(new THREE.Vector3(0.6, 0.45, 0.7).normalize().multiplyScalar(r * 3));
+}
+$("bLoad").onclick = () => $("file").click();
+$("file").onchange = (e) => e.target.files[0] && loadSplat(e.target.files[0]);
+addEventListener("dragover", (e) => e.preventDefault());
+addEventListener("drop", (e) => {
+  e.preventDefault();
+  const f = e.dataTransfer.files[0]; if (!f) return;
+  if (f.name.endsWith(".json")) openProject(f); else loadSplat(f);
+});
+
+function rotateAbout(obj, axis, angle, pivot) {
+  obj.position.sub(pivot).applyAxisAngle(axis, angle).add(pivot);
+  obj.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(axis, angle));
+}
+$("wFlip").onclick = () => { if (splat) { rotateAbout(splat, new THREE.Vector3(1, 0, 0), Math.PI, controls.target.clone()); wiz.flipped = !wiz.flipped; } };
+const sliders = { rotY: [UP], tiltX: [new THREE.Vector3(1, 0, 0)], tiltZ: [new THREE.Vector3(0, 0, 1)] };
+for (const id in sliders) {
+  sliders[id].last = 0;
+  $(id).oninput = (e) => {
+    const v = +e.target.value, d = THREE.MathUtils.degToRad(v - sliders[id].last);
+    sliders[id].last = v;
+    if (splat) rotateAbout(splat, sliders[id][0], d, controls.target.clone());
+  };
+}
+function resetSliders() { for (const id in sliders) { sliders[id].last = 0; $(id).value = 0; } }
+
+// The working plane new masses are drawn on: the horizontal drawing level, or an upright surface picked in the scan.
+let work = { kind: "h" };
+const guides = new THREE.Group(); scene.add(guides);
+const surfGrid = new THREE.GridHelper(4, 40, 0xf08a24, 0xc07a3a);
+surfGrid.material.transparent = true; surfGrid.material.opacity = 0.55; surfGrid.visible = false; guides.add(surfGrid);
+const surfPatch = new THREE.Mesh(new THREE.CircleGeometry(1, 48),
+  new THREE.MeshBasicMaterial({ color: 0xf08a24, transparent: true, opacity: 0.3, side: THREE.DoubleSide, depthWrite: false }));
+surfPatch.visible = false; guides.add(surfPatch);
+function setLevel(y) {
+  level = y; grid.position.y = y; work = { kind: "h" }; surfGrid.visible = false;
+  $("surfInfo").textContent = `Plane: level ${y.toFixed(2)} m`;
+}
+function showSurface(f) {
+  const col = { h: 0x3d9cf0, v: 0xf08a24, s: 0xe0453a }[f.kind];
+  surfPatch.material.color.setHex(col);
+  surfPatch.position.copy(f.o); surfPatch.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), f.n);
+  surfPatch.scale.setScalar(f.radius); surfPatch.visible = true;
+  if (f.kind === "v") {
+    // grid lines level and plumb on the wall: grid x along the wall, grid normal out of the wall
+    const u = new THREE.Vector3().crossVectors(UP, f.n).normalize();
+    const w = new THREE.Vector3().crossVectors(u, f.n).normalize();
+    surfGrid.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(u, f.n, w));
+    surfGrid.position.copy(f.o).addScaledVector(f.n, 0.004);
+    surfGrid.scale.setScalar(THREE.MathUtils.clamp(f.radius * 10, 0.5, 4) / 4);
+    surfGrid.visible = true;
+  } else surfGrid.visible = false;
+}
+// Eigenvalues and eigenvectors (columns of V) of a symmetric 3x3 matrix, by Jacobi rotations.
+function eigSym3(a) {
+  const A = a.map((r) => r.slice()), V = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+  for (let sweep = 0; sweep < 40; sweep++) {
+    if (A[0][1] ** 2 + A[0][2] ** 2 + A[1][2] ** 2 < 1e-24) break;
+    for (const [p, q] of [[0, 1], [0, 2], [1, 2]]) {
+      if (Math.abs(A[p][q]) < 1e-30) continue;
+      const th = (A[q][q] - A[p][p]) / (2 * A[p][q]);
+      const t = (th >= 0 ? 1 : -1) / (Math.abs(th) + Math.sqrt(th * th + 1)), c = 1 / Math.sqrt(t * t + 1), s = t * c;
+      for (let k = 0; k < 3; k++) { const x = A[k][p], y = A[k][q]; A[k][p] = c * x - s * y; A[k][q] = s * x + c * y; }
+      for (let k = 0; k < 3; k++) { const x = A[p][k], y = A[q][k]; A[p][k] = c * x - s * y; A[q][k] = s * x + c * y; }
+      for (let k = 0; k < 3; k++) { const x = V[k][p], y = V[k][q]; V[k][p] = c * x - s * y; V[k][q] = s * x + c * y; }
+    }
+  }
+  return { vals: [A[0][0], A[1][1], A[2][2]], V };
+}
+// Fit a plane through the scan around a picked point and say whether it is horizontal, vertical or sloped.
+// Grow the sample area from small and stop at the first size that gives a clean, flat fit. That keeps the fit on the
+// surface you clicked: a wall's few large splats fit well in a small area, and a bigger area at the foot of the wall
+// soon fills with the paving's many small splats, which would swamp it.
+function fitSurface(p, opts = {}) {
+  const maxFlat = opts.maxFlat ?? 0.08, minPts = opts.minPts ?? 15, agree = opts.agree ?? 0;
+  if (!splat) return { error: "Load a splat first." };
+  splat.updateMatrixWorld(true);
+  const toLocal = splat.matrixWorld.clone().invert(), lp = p.clone().applyMatrix4(toLocal), k = splat.scale.x;
+  const Rmax = 0.6 / k, near = [];
+  splat.packedSplats.forEachSplat((i, c, sc, q, op) => {
+    if (op > 0.25) { const d2 = c.distanceToSquared(lp); if (d2 < Rmax * Rmax) near.push({ c: c.clone(), d2 }); }
+  });
+  near.sort((a, b) => a.d2 - b.d2);
+  const pca = (P) => {
+    const o = P.reduce((a, b) => a.add(b), new THREE.Vector3()).divideScalar(P.length);
+    const C = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+    for (const v of P) {
+      const d = [v.x - o.x, v.y - o.y, v.z - o.z];
+      for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) C[i][j] += d[i] * d[j];
+    }
+    const { vals, V } = eigSym3(C);
+    const order = [0, 1, 2].sort((i, j) => vals[i] - vals[j]);
+    const n = new THREE.Vector3(V[0][order[0]], V[1][order[0]], V[2][order[0]]).normalize();
+    return { o, n, l: order.map((i) => vals[i]) };
+  };
+  let fit = null, used = 0, Rw = 0, prev = null, first = null;
+  for (let R = 0.03 / k; R <= Rmax; R *= 1.25) {
+    let m = 0; while (m < near.length && near[m].d2 < R * R) m++;
+    if (m < minPts) continue;
+    let P = near.slice(0, Math.min(m, 3000)).map((e) => e.c.clone().applyMatrix4(splat.matrixWorld));
+    let f = pca(P);
+    // drop strays (floaters, the edge of the next surface) and fit again
+    const dist = P.map((v) => Math.abs(v.clone().sub(f.o).dot(f.n)));
+    const sd = Math.sqrt(dist.reduce((a, d) => a + d * d, 0) / dist.length) || 1e-9;
+    const kept = P.filter((_, i) => dist[i] < 2.5 * sd);
+    if (kept.length >= minPts) { P = kept; f = pca(P); }
+    if (f.l[0] / Math.max(1e-12, f.l[1]) <= maxFlat) {
+      const cand = { f, used: P.length, Rw: R * k };
+      if (!first) first = cand;
+      // accept once two successive sample sizes agree on the direction: one small sample alone can land on noise
+      if (!agree || (prev && THREE.MathUtils.radToDeg(Math.acos(Math.min(1, Math.abs(prev.f.n.dot(f.n))))) < agree)) {
+        fit = f; used = P.length; Rw = R * k; break;
+      }
+      prev = cand;
+    } else prev = null;
+  }
+  if (!fit && first) { fit = first.f; used = first.used; Rw = first.Rw; }
+  if (!fit) return { error: "That spot isn't flat enough to draw on (planting, glass or an edge?). Try the middle of a wall or the ground." };
+  const n = fit.n;
+  if (n.dot(camera.position.clone().sub(fit.o)) < 0) n.negate();   // face the viewer
+  const tilt = THREE.MathUtils.radToDeg(Math.acos(Math.min(1, Math.abs(n.y))));
+  const tolH = +$("tolH").value || 15, tolV = +$("tolV").value || 2;
+  const kind = tilt <= tolH ? "h" : 90 - tilt <= tolV ? "v" : "s";
+  const raw = n.clone();
+  if (kind === "h") n.set(0, 1, 0);
+  if (kind === "v") n.setY(0).normalize();
+  return { kind, n, raw, o: fit.o, tilt, count: used, radius: Math.max(0.06, Rw) };
+}
+// A tilted working plane ("follow the slope / the lean"): drawing happens in an untilted frame and the result is
+// tilted back by work.tilt (a rotation about a pivot point). Without a tilt these do nothing.
+function untilt(v) { const t = work.tilt; return t ? v.clone().sub(t.pv).applyQuaternion(t.qi).add(t.pv) : v; }
+function retilt(v) { const t = work.tilt; return t ? v.clone().sub(t.pv).applyQuaternion(t.q).add(t.pv) : v; }
+function retiltDir(d) { const t = work.tilt; return t ? d.clone().applyQuaternion(t.q) : d; }
+function pickDraw() {
+  const n = work.kind === "v" ? retiltDir(work.n) : work.tilt ? retiltDir(UP) : UP;
+  const o = work.kind === "v" ? work.o : work.tilt ? work.tilt.pv : new THREE.Vector3(0, level, 0);
+  const p = new THREE.Vector3();
+  if (!ray.ray.intersectPlane(new THREE.Plane().setFromNormalAndCoplanarPoint(n, o), p)) return null;
+  return untilt(p);
+}
+const tiltOf = () => (work.tilt ? { q: work.tilt.q.toArray(), p: work.tilt.pv.toArray() } : undefined);
+function pickWork() {
+  if (work.kind !== "v") return pickPlane(level);
+  const p = new THREE.Vector3();
+  return ray.ray.intersectPlane(new THREE.Plane().setFromNormalAndCoplanarPoint(work.n, work.o), p) ? p : null;
+}
+// A mass drawn on an upright surface: A and P are opposite corners on the wall, depth is how far it comes out.
+function wallRect(A, P, depth) {
+  const u = work.u, n = work.n;
+  const s = P.clone().sub(A).dot(u);
+  let y0 = Math.min(A.y, P.y); const y1 = Math.max(A.y, P.y);
+  if (Math.abs(y0 - groundY) < 0.15) y0 = groundY;           // run down to the ground if the corner is close to it
+  const w = Math.max(0.1, snapV(Math.abs(s))), h = Math.max(0.1, snapV(y1 - y0));
+  const mid = A.clone().addScaledVector(u, (s < 0 ? -1 : 1) * w / 2);
+  mid.addScaledVector(n, -mid.clone().sub(work.o).dot(n));   // onto the wall plane
+  const dd = Math.max(0.02, Math.abs(depth));
+  mid.addScaledVector(n, (depth < 0 ? -1 : 1) * dd / 2);
+  return { id: -1, cx: mid.x, cz: mid.z, rot: Math.atan2(-u.z, u.x), w, d: dd, h, base: y0,
+    roof: "flat", pitch: 40, ridge: "w" };
+}
+
+// ---------- Picking ----------
+const ray = new THREE.Raycaster();
+const ndc = new THREE.Vector2();
+function setRay(e) {
+  const r = renderer.domElement.getBoundingClientRect();
+  ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+  ray.setFromCamera(ndc, camera);
+}
+function pickSplat() { if (!splat) return null; const h = ray.intersectObject(splat, false); return h[0]?.point.clone() ?? null; }
+function pickPlane(y) {
+  const p = new THREE.Vector3();
+  return ray.ray.intersectPlane(new THREE.Plane(UP, -y), p) ? p : null;
+}
+function pickMass() {
+  const h = ray.intersectObjects([...massGroup.children, ...removeGroup.children], true).find((i) => i.object.userData.massId != null);
+  return h || null;
+}
+function pickAny() { const m = pickMass(); return m?.point.clone() ?? pickSplat() ?? pickPlane(level); }
+function marker(p, color = 0xf08a24) {
+  const m = new THREE.Mesh(new THREE.SphereGeometry(0.06 * Math.max(1, camera.position.distanceTo(p) / 15)),
+    new THREE.MeshBasicMaterial({ color, depthTest: false }));
+  m.renderOrder = 999; m.position.copy(p); markers.add(m); return m;
+}
+function clearMarkers() { markers.clear(); }
+// closest point on line (o, dir) to the mouse ray: the parameter along dir
+function lineParam(o, dir) {
+  const r0 = ray.ray.origin, rd = ray.ray.direction, w = o.clone().sub(r0);
+  const a = dir.dot(dir), b = dir.dot(rd), c = rd.dot(rd), d = dir.dot(w), e = rd.dot(w);
+  const den = a * c - b * b;
+  return Math.abs(den) < 1e-9 ? 0 : (b * e - c * d) / den;
+}
+const mm = (v) => `${Math.round(v * 1000)} mm`;
+const snapV = (v) => { const s = +$("snap").value / 1000; return s > 0 && !keys.ctrl ? Math.round(v / s) * s : v; };
+
+// ---------- Masses ----------
+let masses = [], nextId = 1, selected = null;
+const history = [];
+const pushHistory = () => { history.push(JSON.stringify(masses)); if (history.length > 100) history.shift(); };
+function undo() { if (!history.length) return; masses = JSON.parse(history.pop()); select(null); rebuild(); }
+
+function roofGeometry(m) {
+  // profile across the span, extruded along the ridge; built along local x then turned if the ridge runs along the width
+  const alongW = m.ridge === "w";
+  const L = alongW ? m.w : m.d, S = alongW ? m.d : m.w;
+  if (m.roof === "flat") return null;
+  const t = Math.tan(THREE.MathUtils.degToRad(m.pitch));
+  const h = m.h, pos = [];
+  const tri = (a, b, c) => pos.push(...a, ...b, ...c);
+  const x0 = -L / 2, x1 = L / 2, z0 = -S / 2, z1 = S / 2;
+  if (m.roof === "mono") {
+    const r = S * t;
+    const A = [x0, h, z0], B = [x1, h, z0], C = [x1, h, z1], D = [x0, h, z1], E = [x0, h + r, z0], F = [x1, h + r, z0];
+    tri(D, C, F); tri(D, F, E);            // slope
+    tri(A, E, F); tri(A, F, B);            // high wall
+    tri(A, D, E); tri(B, F, C);            // ends
+  } else {
+    const r = (S / 2) * t;
+    const hip = m.roof === "hip" ? Math.min(S / 2, L / 2) : 0;
+    const R0 = [x0 + hip, h + r, 0], R1 = [x1 - hip, h + r, 0];
+    const A = [x0, h, z0], B = [x1, h, z0], C = [x1, h, z1], D = [x0, h, z1];
+    tri(A, R0, R1); tri(A, R1, B);         // slope towards -z
+    tri(C, R1, R0); tri(C, R0, D);         // slope towards +z
+    tri(D, R0, A); tri(B, R1, C);          // gable ends or hips
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  g.computeVertexNormals();
+  if (!alongW) g.rotateY(Math.PI / 2);
+  return g;
+}
+const matMass = new THREE.MeshStandardMaterial({ color: 0xf4f4f0, roughness: 0.9, side: THREE.DoubleSide,
+  transparent: false, opacity: 1, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+const matEdge = new THREE.LineBasicMaterial({ color: 0x222222 });
+const matEdgeSel = new THREE.LineBasicMaterial({ color: 0xf08a24 });
+const matRemove = new THREE.MeshBasicMaterial({ color: 0xe0453a, transparent: true, opacity: 0.14, depthWrite: false, side: THREE.DoubleSide });
+const matRemoveEdge = new THREE.LineDashedMaterial({ color: 0xe0453a, dashSize: 0.08, gapSize: 0.05 });
+// ---------- Materials ----------
+// Textured materials are ambientCG CC0 sets, loaded from the zuujis-cc0 GitHub mirror. "size" is how many metres one
+// tile of the texture covers in the real world; surfaces are mapped in metres, so materials come out at true scale.
+const TEX_ROOT = "https://raw.githubusercontent.com/zuujis-cc0/";
+const MATS = {
+  white:     { name: "White massing" },
+  corten:    { name: "Corten steel", repo: "ambientcg-materials-rust", id: "Rust008", size: 2.0, metalness: 0.35 },
+  polished:  { name: "Mirror-polished steel", color: 0xf2f3f5, metalness: 1, roughness: 0.04 },
+  stainless: { name: "Brushed stainless steel", repo: "ambientcg-materials-metal", id: "Metal009", size: 1.0, metalMap: true },
+  zinc:      { name: "Zinc", repo: "ambientcg-materials-metal", id: "Metal032", size: 1.0, metalMap: true },
+  powder:    { name: "Powder-coated metal", color: 0x383e42, metalness: 0.25, roughness: 0.45, pickColour: true },
+  glass:     { name: "Glass", glass: true },
+  timber:    { name: "Timber cladding", repo: "ambientcg-materials-wood-siding", id: "WoodSiding007", size: 2.0 },
+  slate:     { name: "Slate", repo: "ambientcg-materials-roofing-tiles", id: "RoofingTiles013A", size: 2.5 },
+  tiles:     { name: "Plain clay roof tiles", repo: "ambientcg-materials-roofing-tiles", id: "RoofingTiles012A", size: 1.6 },
+  stone:     { name: "Stone (limestone)", repo: "ambientcg-materials-rock", id: "Rock004", size: 2.0 },
+};
+for (const sel of ["mMat", "mRoofMat"]) $(sel).innerHTML = (sel === "mRoofMat" ? '<option value="">Same as walls</option>' : "") +
+  Object.entries(MATS).map(([k, v]) => `<option value="${k}">${v.name}</option>`).join("");
+$("creditList").innerHTML = Object.values(MATS).filter((v) => v.id).map((v) =>
+  `${v.name}: <a href="https://ambientcg.com/view?id=${v.id}" target="_blank" style="color:var(--acc)">ambientCG ${v.id}</a> · CC0`).join("<br>");
+$("bCredits").onclick = () => $("credits").classList.toggle("hidden");
+$("bCreditsClose").onclick = () => $("credits").classList.add("hidden");
+
+const texLoader = new THREE.TextureLoader(); texLoader.setCrossOrigin("anonymous");
+const texCache = new Map(), matCache = new Map(), liveMats = new Set([matMass]);
+function tex(def, map, srgb) {
+  const url = `${TEX_ROOT}${def.repo}/main/${def.id}/1K-JPG/${def.id}_1K-JPG_${map}.jpg`;
+  if (!texCache.has(url)) {
+    const t = texLoader.load(url, () => { for (const m of liveMats) m.needsUpdate = true; });
+    t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8;
+    if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+    texCache.set(url, t);
+  }
+  return texCache.get(url);
+}
+// one material per finish, texture size and colour; UVs are in metres, so the texture repeat is 1 / size
+function finish(key, size, colour) {
+  const def = MATS[key] || MATS.white;
+  if (key === "white" || !MATS[key]) return matMass;
+  const ck = key + "|" + (size || def.size || 1) + "|" + (colour || "");
+  if (matCache.has(ck)) return matCache.get(ck);
+  let mt;
+  if (def.glass) mt = new THREE.MeshPhysicalMaterial({ color: 0xcfe3ea, metalness: 0, roughness: 0.04, transparent: true, opacity: 0.28,
+    side: THREE.DoubleSide, depthWrite: false });
+  else if (!def.repo) mt = new THREE.MeshStandardMaterial({ color: colour ? new THREE.Color(colour) : def.color, metalness: def.metalness, roughness: def.roughness });
+  else {
+    const rep = 1 / (size || def.size);
+    const maps = { map: tex(def, "Color", true), normalMap: tex(def, "NormalGL"), roughnessMap: tex(def, "Roughness") };
+    if (def.metalMap) maps.metalnessMap = tex(def, "Metalness");
+    for (const k in maps) { maps[k] = maps[k].clone(); maps[k].repeat.set(rep, rep); maps[k].needsUpdate = true; }
+    mt = new THREE.MeshStandardMaterial({ ...maps, metalness: def.metalMap ? 1 : def.metalness ?? 0, roughness: 1 });
+  }
+  // metals and glass are mostly reflection: keep their reflections bright even though the general fill is low
+  if (def.glass || def.metalMap || (def.metalness ?? 0) >= 0.9) mt.envMapIntensity = def.glass ? 3.5 : key === "polished" ? 3 : 2.5;
+  mt.userData.reflective = !!(def.glass || (def.metalness ?? 0) >= 0.9);
+  mt.side = THREE.DoubleSide; mt.userData.key = key;
+  matCache.set(ck, mt); liveMats.add(mt); applyOpacity(mt, matMass.opacity);
+  return mt;
+}
+// UVs in metres. Box faces: three's BoxGeometry order is +x, -x, +y, -y, +z, -z, four vertices each.
+function boxUVs(geo, w, h, d) {
+  const uv = geo.attributes.uv, dims = [[d, h], [d, h], [w, d], [w, d], [w, h], [w, h]];
+  for (let f = 0; f < 6; f++) for (let i = 0; i < 4; i++) { const k = f * 4 + i; uv.setXY(k, uv.getX(k) * dims[f][0], uv.getY(k) * dims[f][1]); }
+  uv.needsUpdate = true; return geo;
+}
+// roof triangles: along the eaves and up the slope, so tiles and slates run in courses parallel to the eaves
+function roofUVs(geo) {
+  const pos = geo.attributes.position, uv = [];
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), n = new THREE.Vector3();
+  for (let i = 0; i < pos.count; i += 3) {
+    a.fromBufferAttribute(pos, i); b.fromBufferAttribute(pos, i + 1); c.fromBufferAttribute(pos, i + 2);
+    n.subVectors(b, a).cross(new THREE.Vector3().subVectors(c, a)).normalize();
+    let ax, sl;
+    if (Math.abs(n.y) < 0.1) { ax = Math.abs(n.x) > Math.abs(n.z) ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(1, 0, 0); sl = UP.clone(); }
+    else { ax = new THREE.Vector3().crossVectors(UP, n).normalize(); sl = new THREE.Vector3().crossVectors(n, ax).normalize(); }
+    for (const v of [a, b, c]) uv.push(v.dot(ax), v.dot(sl));
+  }
+  geo.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2)); return geo;
+}
+
+function buildMass(m) {
+  const g = buildMassUntilted(m);
+  if (!m.tilt) return g;
+  const t = new THREE.Group(), inner = new THREE.Group();
+  t.position.fromArray(m.tilt.p); t.quaternion.fromArray(m.tilt.q);
+  inner.position.fromArray(m.tilt.p).negate(); inner.add(g); t.add(inner);
+  return t;
+}
+// ---------- Footprints of any shape ----------
+// m.poly: corner points [x, z] in the mass's own frame (round its centre cx, cz, turned by rot); walls go straight up
+// m.h from m.base, with a flat top.
+function polyArea(P) { let a = 0; for (let i = 0; i < P.length; i++) { const [x1, z1] = P[i], [x2, z2] = P[(i + 1) % P.length]; a += x1 * z2 - x2 * z1; } return Math.abs(a) / 2; }
+function polySign(P) { let a = 0; for (let i = 0; i < P.length; i++) { const [x1, z1] = P[i], [x2, z2] = P[(i + 1) % P.length]; a += x1 * z2 - x2 * z1; } return a >= 0 ? 1 : -1; }
+// outward direction of edge i (from corner i to i + 1), on plan
+function polyEdgeN(P, i) {
+  const [x1, z1] = P[i], [x2, z2] = P[(i + 1) % P.length], L = Math.hypot(x2 - x1, z2 - z1) || 1, s = polySign(P);
+  return [-s * (z2 - z1) / L, s * (x2 - x1) / L];
+}
+function polyGeometry(m) {
+  const P = m.poly, n = P.length, h = m.h, pos = [], uv = [];
+  let run = 0;
+  for (let i = 0; i < n; i++) {                       // walls: two triangles per edge, mapped in metres
+    const [x1, z1] = P[i], [x2, z2] = P[(i + 1) % n], L = Math.hypot(x2 - x1, z2 - z1);
+    const a = [x1, 0, z1], b = [x2, 0, z2], c = [x2, h, z2], d = [x1, h, z1];
+    const quad = polySign(P) > 0 ? [a, c, b, a, d, c] : [a, b, c, a, c, d];
+    const uvs = { a: [run, 0], b: [run + L, 0], c: [run + L, h], d: [run, h] };
+    const nm = polySign(P) > 0 ? ["a", "c", "b", "a", "d", "c"] : ["a", "b", "c", "a", "c", "d"];
+    quad.forEach((v, k) => { pos.push(...v); uv.push(...uvs[nm[k]]); });
+    run += L;
+  }
+  const tris = THREE.ShapeUtils.triangulateShape(P.map(([x, z]) => new THREE.Vector2(x, z)), []);
+  for (const top of [true, false]) for (const t of tris) {   // flat top and bottom
+    const idx = (polySign(P) > 0) === top ? [t[0], t[2], t[1]] : [t[0], t[1], t[2]];
+    for (const k of idx) { const [x, z] = P[k]; pos.push(x, top ? h : 0, z); uv.push(x, z); }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
+  g.computeVertexNormals();
+  g.userData.wallTris = 2 * n;
+  return g;
+}
+// push edge i of a footprint out by t along its own direction; the neighbouring edges keep their lines, so the
+// corners slide along them (mitred)
+function polyOffsetEdge(P, i, t) {
+  const n = P.length, [nx, nz] = polyEdgeN(P, i), Q = P.map((q) => q.slice());
+  const line = (k) => ({ p: P[k], d: [P[(k + 1) % n][0] - P[k][0], P[(k + 1) % n][1] - P[k][1]] });
+  const meet = (A, B) => {
+    const den = A.d[0] * B.d[1] - A.d[1] * B.d[0];
+    if (Math.abs(den) < 1e-9) return null;
+    const u = ((B.p[0] - A.p[0]) * B.d[1] - (B.p[1] - A.p[1]) * B.d[0]) / den;
+    return [A.p[0] + A.d[0] * u, A.p[1] + A.d[1] * u];
+  };
+  const L = line(i), Ls = { p: [L.p[0] + nx * t, L.p[1] + nz * t], d: L.d };
+  const a = meet(line((i - 1 + n) % n), Ls), b = meet(Ls, line((i + 1) % n));
+  Q[i] = a || [P[i][0] + nx * t, P[i][1] + nz * t];
+  Q[(i + 1) % n] = b || [P[(i + 1) % n][0] + nx * t, P[(i + 1) % n][1] + nz * t];
+  return Q;
+}
+function polyBounds(m) {
+  const xs = m.poly.map((q) => q[0]), zs = m.poly.map((q) => q[1]);
+  m.w = Math.max(...xs) - Math.min(...xs); m.d = Math.max(...zs) - Math.min(...zs);
+}
+function buildMassUntilted(m) {
+  const g = new THREE.Group();
+  g.position.set(m.cx, m.base, m.cz); g.rotation.y = m.rot;
+  if (m.poly) {
+    const geo = polyGeometry(m);
+    const walls = new THREE.Mesh(geo, finish(m.mat || "white", m.texSize, m.colour));
+    walls.userData = { massId: m.id, kind: "walls", poly: true }; walls.castShadow = walls.receiveShadow = !MATS[m.mat]?.glass;
+    g.add(walls);
+    const textured = m.mat && m.mat !== "white";
+    const edgeMat = selected === m.id ? matEdgeSel : textured ? null : matEdge;
+    if (edgeMat) g.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo, 20), edgeMat));
+    return g;
+  }
+  if (m.kind === "remove") {
+    const box = new THREE.Mesh(new THREE.BoxGeometry(m.w, m.h, m.d).translate(0, m.h / 2, 0), matRemove);
+    box.userData = { massId: m.id, kind: "walls" }; g.add(box);
+    const ed = new THREE.LineSegments(new THREE.EdgesGeometry(box.geometry), selected === m.id ? matEdgeSel : matRemoveEdge);
+    ed.computeLineDistances(); g.add(ed);
+    return g;
+  }
+  const wm = finish(m.mat || "white", m.texSize, m.colour);
+  const walls = new THREE.Mesh(boxUVs(new THREE.BoxGeometry(m.w, m.h, m.d), m.w, m.h, m.d).translate(0, m.h / 2, 0), wm);
+  walls.userData = { massId: m.id, kind: "walls" }; walls.castShadow = walls.receiveShadow = !MATS[m.mat]?.glass;
+  g.add(walls);
+  // white massing keeps its drawn edges; real finishes only show an edge when selected
+  const textured = (m.mat && m.mat !== "white") || (m.roofMat && m.roofMat !== "white");
+  const edgeMat = selected === m.id ? matEdgeSel : textured ? null : matEdge;
+  if (edgeMat) g.add(new THREE.LineSegments(new THREE.EdgesGeometry(walls.geometry), edgeMat));
+  const rg = roofGeometry(m);
+  if (rg) {
+    const roof = new THREE.Mesh(roofUVs(rg), finish(m.roofMat || m.mat || "white", m.roofMat ? undefined : m.texSize, m.colour));
+    roof.userData = { massId: m.id, kind: "roof" }; roof.castShadow = roof.receiveShadow = true; g.add(roof);
+    if (edgeMat) g.add(new THREE.LineSegments(new THREE.EdgesGeometry(rg, 20), edgeMat));
+  }
+  return g;
+}
+function rebuild() {
+  massGroup.clear(); removeGroup.clear();
+  for (const m of masses) (m.kind === "remove" ? removeGroup : massGroup).add(buildMass(m));
+  if (preview) (preview.kind === "remove" ? removeGroup : massGroup).add(buildMass(preview));
+  syncCuts();
+  showSelected();
+  refreshFaceHi();
+  const sig = JSON.stringify(masses.filter((m) => m.kind === "remove"));
+  if (sig !== lastHealSig) { lastHealSig = sig; scheduleHeal(); }
+}
+let lastHealSig = "[]";
+// World matrix of a box's centre (turn on plan, then any tilt about its pivot).
+function boxMatrix(m) {
+  const M = new THREE.Matrix4().compose(new THREE.Vector3(m.cx, m.base + m.h / 2, m.cz),
+    new THREE.Quaternion().setFromAxisAngle(UP, m.rot), new THREE.Vector3(1, 1, 1));
+  if (m.tilt) {
+    const P = new THREE.Vector3().fromArray(m.tilt.p);
+    M.premultiply(new THREE.Matrix4().makeTranslation(-P.x, -P.y, -P.z))
+     .premultiply(new THREE.Matrix4().makeRotationFromQuaternion(new THREE.Quaternion().fromArray(m.tilt.q)))
+     .premultiply(new THREE.Matrix4().makeTranslation(P.x, P.y, P.z));
+  }
+  return M;
+}
+
+// ---------- Heal: fill the hole a remove box leaves in the surfaces that run through it ----------
+// Inside a remove box the scan is hidden, and whatever stood there also hid the ground or wall behind it from the
+// camera, so there is nothing to show. For each near-flat surface running through the box (found in a ring of scan
+// just outside it), fill the part inside the box with new splats coloured from that same surface nearby. It reads as
+// matching material, not a true continuation; the image model repaints it anyway.
+let healMesh = null, healTimer = null;
+const healNotes = {};
+// 2D helpers for the shadow zone
+function hull2(P) {
+  const p = P.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]); if (p.length < 3) return p;
+  const cr = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const lo = [], up = [];
+  for (const q of p) { while (lo.length >= 2 && cr(lo[lo.length - 2], lo[lo.length - 1], q) <= 0) lo.pop(); lo.push(q); }
+  for (const q of p.slice().reverse()) { while (up.length >= 2 && cr(up[up.length - 2], up[up.length - 1], q) <= 0) up.pop(); up.push(q); }
+  return lo.slice(0, -1).concat(up.slice(0, -1));
+}
+function inHull(H, x, y) {
+  for (let i = 0; i < H.length; i++) { const a = H[i], b = H[(i + 1) % H.length]; if ((b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]) < 0) return false; }
+  return H.length >= 3;
+}
+function edgeDist(H, x, y) {
+  let d = Infinity;
+  for (let i = 0; i < H.length; i++) {
+    const a = H[i], b = H[(i + 1) % H.length], ex = b[0] - a[0], ey = b[1] - a[1];
+    const t = Math.max(0, Math.min(1, ((x - a[0]) * ex + (y - a[1]) * ey) / (ex * ex + ey * ey || 1)));
+    d = Math.min(d, Math.hypot(a[0] + t * ex - x, a[1] + t * ey - y));
+  }
+  return d;
+}
+function scheduleHeal() { clearTimeout(healTimer); healTimer = setTimeout(heal, 250); }
+// Render this view without the massing and guides, and return a function giving the on-screen colour at a world point
+// (null if it's off screen or nothing is drawn there).
+function screenSampler() {
+  const hideList = [massGroup, removeGroup, grid, guides, markers, shadowCatcher], was = hideList.map((o) => o.visible);
+  hideList.forEach((o) => (o.visible = false));
+  // the scan's own colours: no added sun shadows (they'd be copied into the patch)
+  // (by strength, not by switching the sun's shadows off: that would make three.js rebuild every material)
+  const shWas = sun.shadow.intensity; sun.shadow.intensity = 0; sshadow?.update();
+  renderer.setRenderTarget(null);
+  renderer.render(scene, camera);
+  sun.shadow.intensity = shWas;
+  // copy what is on screen into an ordinary image and read colours from that (the splat renderer uses its own
+  // buffers, so reading the graphics context directly can return the wrong one)
+  const src = renderer.domElement, bw = src.width, bh = src.height;
+  const c2 = document.createElement("canvas"); c2.width = bw; c2.height = bh;
+  const g2 = c2.getContext("2d", { willReadFrequently: true }); g2.drawImage(src, 0, 0);
+  const px = g2.getImageData(0, 0, bw, bh).data;
+  hideList.forEach((o, i) => (o.visible = was[i]));
+  const pv = new THREE.Vector3();
+  return (w) => {
+    pv.copy(w).project(camera);
+    if (pv.z > 1 || Math.abs(pv.x) > 0.98 || Math.abs(pv.y) > 0.98) return null;
+    const x = Math.round((pv.x + 1) / 2 * (bw - 1)), y = Math.round((1 - pv.y) / 2 * (bh - 1)), i = (y * bw + x) * 4;
+    if (px[i + 3] < 200 || px[i] + px[i + 1] + px[i + 2] < 6) return null;
+    return new THREE.Color(px[i] / 255, px[i + 1] / 255, px[i + 2] / 255);
+  };
+}
+function heal() {
+  if (healMesh) { scene.remove(healMesh); healMesh.dispose?.(); healMesh = null; }
+  const boxes = masses.filter((m) => m.kind === "remove" && m.heal !== false);
+  if (!splat || !boxes.length) return;
+  splat.updateMatrixWorld(true);
+  const W = splat.matrixWorld, pk = new PackedSplats();
+  let made = 0;
+  // Colours: a splat's stored base colour is often darker than it looks (scans add view-dependent colour on top),
+  // so read what the surface actually looks like from a render of this view.
+  const seen = screenSampler();
+  const lum = (c) => 0.3 * c.r + 0.59 * c.g + 0.11 * c.b;
+  for (const m of boxes) {
+    const M = boxMatrix(m), Mi = M.clone().invert();
+    const hw = m.w / 2, hh = m.h / 2, hd = m.d / 2;
+    const baseMargin = Math.max(0.25, 0.35 * Math.min(Math.max(m.w, m.d), 3));
+    const margin = Math.max(baseMargin, m.unshadow ? m.h * 1.6 : 0);   // wider when hunting its shadow
+    const below = 0.25;   // also fill unscanned ground just under the box (what the removed thing stood on)
+    // ring of scan just outside the box (in the box's own frame), with colours
+    const ring = [], grain = [];
+    const v = new THREE.Vector3(), vw = new THREE.Vector3();
+    let gainS = 0, gainN = 0;
+    splat.packedSplats.forEachSplat((i, c, sc, q, op, col) => {
+      if (op < 0.3) return;
+      vw.copy(c).applyMatrix4(W); v.copy(vw).applyMatrix4(Mi);
+      const ax = Math.abs(v.x), ay = Math.abs(v.y), az = Math.abs(v.z);
+      if (ax > hw + margin || ay > hh + margin || az > hd + margin) return;
+      if (ax < hw && ay < hh && az < hd) return;                       // inside: hidden, no use
+      const shown = seen(vw);
+      if (shown && lum(col) > 0.05) { gainS += lum(shown) / lum(col); gainN++; }
+      ring.push({ p: v.clone(), c: shown || col.clone(), raw: !shown });
+      if (grain.length < 4000) { const a = [sc.x, sc.y, sc.z].sort((p, q) => p - q); grain.push(a[1] * splat.scale.x); }
+    });
+    // points off screen keep their base colour, brightened by how much brighter the on-screen ones look
+    const gain = gainN > 20 ? THREE.MathUtils.clamp(gainS / gainN, 0.7, 2.2) : 1;
+    for (const e of ring) if (e.raw) e.c.multiplyScalar(gain);
+    if (ring.length < 30) continue;
+    // find up to four flat surfaces in the ring (in box space), biggest first
+    let pts = ring.slice();
+    const tol = Math.max(0.015, Math.min(0.05, baseMargin * 0.08));
+    for (let k = 0; k < 4 && pts.length > 30; k++) {
+      let best = null, bestN = 0;
+      for (let it = 0; it < 220; it++) {
+        const a = pts[(Math.random() * pts.length) | 0].p, b = pts[(Math.random() * pts.length) | 0].p, c = pts[(Math.random() * pts.length) | 0].p;
+        const n = new THREE.Vector3().subVectors(b, a).cross(new THREE.Vector3().subVectors(c, a));
+        if (n.lengthSq() < 1e-10) continue; n.normalize();
+        const d = n.dot(a);
+        // the plane has to pass through the box (or just under it) to leave a hole
+        const reach = hw * Math.abs(n.x) + (hh + below) * Math.abs(n.y) + hd * Math.abs(n.z);
+        if (Math.abs(d + n.y * below / 2) > reach) continue;
+        let cnt = 0; for (const e of pts) if (Math.abs(n.dot(e.p) - d) < tol) cnt++;
+        if (cnt > bestN) { bestN = cnt; best = { n, d }; }
+      }
+      if (!best || bestN < Math.max(40, ring.length * 0.08)) break;
+      const on = pts.filter((e) => Math.abs(best.n.dot(e.p) - best.d) < tol);
+      pts = pts.filter((e) => Math.abs(best.n.dot(e.p) - best.d) >= tol);
+      // only heal a surface the scan shows on two opposite sides of the box (ground all round, a wall behind seen
+      // left and right). A wall that just stops at the box is part of what you are removing: leave it.
+      const side = { xp: 0, xn: 0, yp: 0, yn: 0, zp: 0, zn: 0 };
+      for (const e of on) {
+        if (e.p.x > hw) side.xp++; if (e.p.x < -hw) side.xn++;
+        if (e.p.y > hh) side.yp++; if (e.p.y < -hh) side.yn++;
+        if (e.p.z > hd) side.zp++; if (e.p.z < -hd) side.zn++;
+      }
+      const min2 = Math.max(8, on.length * 0.05);
+      if (!((side.xp > min2 && side.xn > min2) || (side.zp > min2 && side.zn > min2) || (side.yp > min2 && side.yn > min2))) continue;
+      // a 2D grid over the plane inside the box
+      const n = best.n, o = n.clone().multiplyScalar(best.d);
+      const u = new THREE.Vector3(Math.abs(n.y) < 0.9 ? 0 : 1, Math.abs(n.y) < 0.9 ? 1 : 0, 0).cross(n).normalize();
+      const w2 = new THREE.Vector3().crossVectors(n, u);
+      const R = Math.hypot(hw, hh, hd);
+      const step = THREE.MathUtils.clamp(Math.sqrt((m.w * m.d + m.w * m.h + m.d * m.h) / 3) / 70, 0.015, 0.08);
+      // ---- Remove its shadow: find where this box would have cast one on this (ground) surface and lift it.
+      let shadowHull = null, shadowGain = null;
+      if (m.unshadow && Math.abs(n.y) > 0.9) {
+        const to2 = (P) => { const a = P.clone().sub(o); return [a.dot(u), a.dot(w2)]; };
+        const samp = on.filter((e) => !e.raw).map((e) => { const [x, y] = to2(e.p); return { x, y, c: e.c, l: lum(e.c) }; });
+        const corners = []; for (const sx of [-1, 1]) for (const sy of [-1, 1]) for (const sz of [-1, 1]) corners.push(new THREE.Vector3(sx * hw, sy * hh, sz * hd));
+        const foot = hull2(corners.filter((c) => c.y < 0).map((c) => to2(c.clone().addScaledVector(n, best.d - n.dot(c)))));
+        const outside = samp.filter((e) => !inHull(foot, e.x, e.y));
+        const ls = outside.map((e) => e.l).sort((a, b) => a - b);
+        const lit = ls.length ? ls[Math.floor(ls.length * 0.6)] : 0;
+        let bestSun = null, bestMean = Infinity, bestHull = null;
+        const toBox = Mi.clone().setPosition(0, 0, 0);
+        if (outside.length > 60) for (let el = 20; el <= 85; el += 5) for (let az = 0; az < 360; az += 10) {
+          const e = THREE.MathUtils.degToRad(el), a = THREE.MathUtils.degToRad(az);
+          const sb = new THREE.Vector3(Math.cos(e) * Math.cos(a), Math.sin(e), Math.cos(e) * Math.sin(a)).applyMatrix4(toBox).normalize();
+          const ns = n.dot(sb); if (ns < 0.1) continue;
+          const pts2 = foot.slice();
+          for (const c of corners) { const t = (n.dot(c) - best.d) / ns; if (t >= 0) pts2.push(to2(c.clone().addScaledVector(sb, -t))); }
+          const H = hull2(pts2);
+          let sum = 0, cnt = 0; for (const q of outside) if (inHull(H, q.x, q.y)) { sum += q.l; cnt++; }
+          if (cnt < 25) continue;
+          if (sum / cnt < bestMean) { bestMean = sum / cnt; bestSun = [el, az]; bestHull = H; }
+        }
+        if (!bestSun || bestMean > lit * 0.88) { healNotes[m.id] = "No clear shadow found."; }
+        else {
+          const shade = outside.filter((q) => inHull(bestHull, q.x, q.y)), med = (arr) => arr.sort((a, b) => a - b)[arr.length >> 1];
+          const litC = outside.filter((q) => !inHull(bestHull, q.x, q.y) && q.l >= lit * 0.9);
+          const gain = shadowGain = ["r", "g", "b"].map((k) => THREE.MathUtils.clamp(med(litC.map((q) => q.c[k])) / Math.max(0.02, med(shade.map((q) => q.c[k]))), 1, 2.5));
+          shadowHull = bestHull;
+          const feather = Math.max(step * 3, 0.12 * m.h);
+          const scS = new THREE.Vector3(step * 0.75, step * 0.75, step * 0.08);
+          const xs = bestHull.map((q) => q[0]), ys = bestHull.map((q) => q[1]);
+          const qs = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), n.clone().transformDirection(M));
+          let lifted = 0;
+          for (let x = Math.min(...xs); x <= Math.max(...xs); x += step) for (let y = Math.min(...ys); y <= Math.max(...ys); y += step) {
+            const jx = x + (Math.random() - 0.5) * step * 0.5, jy = y + (Math.random() - 0.5) * step * 0.5;
+            if (!inHull(bestHull, jx, jy) || inHull(foot, jx, jy)) continue;
+            const wp = o.clone().addScaledVector(u, jx).addScaledVector(w2, jy).addScaledVector(n, 0.004).applyMatrix4(M);
+            const pix = seen(wp); if (!pix) continue;
+            const f = THREE.MathUtils.smoothstep(edgeDist(bestHull, jx, jy), 0, feather);
+            const col = new THREE.Color(Math.min(1, pix.r * gain[0]), Math.min(1, pix.g * gain[1]), Math.min(1, pix.b * gain[2]));
+            pk.pushSplat(wp, scS, qs, 0.9 * f, col); made++; lifted++;
+          }
+          healNotes[m.id] = `Shadow lifted: sun about ${bestSun[0]}° high, ${Math.round((1 - bestMean / lit) * 100)}% darker than the ground round it.`;
+        }
+      }
+      // the ring samples in plane coordinates, bucketed for a quick nearest search
+      const cell = step * 4, buckets = new Map();
+      // skip samples in the band right against the removed object: that is where its contact shadow is darkest
+      const band = 0.12 * Math.max(m.w, m.d);
+      const outDist = (q) => Math.max(Math.abs(q.x) - hw, Math.abs(q.y) - hh, Math.abs(q.z) - hd);
+      const far = on.filter((e) => outDist(e.p) > band);
+      // Only lit surface goes into the patch: anything in shade (often the side of the removed thing away from the light)
+      // would carry its shade across and leave the patch in two tones. "Lit" is judged against this surface's own
+      // brighter samples; darker ones are brightened up to that level, keeping their colour and texture.
+      let pool = far.length > 60 ? far : on;
+      // colours read off the screen are what you see; off-screen points only have the scan's stored colour, which is
+      // usually darker, so use the on-screen ones where there are enough
+      const shown = pool.filter((e) => !e.raw);
+      // keep the surface's main material: drop samples whose hue is off (an adjoining material at the same level, such
+      // as cobbles or soil), then lift any that are in shade up to the lit level
+      const chroma = (c) => { const t = c.r + c.g + c.b || 1; return [c.r / t, c.g / t]; };
+      const ch = pool.map((e) => chroma(e.c)), mr = ch.map((q) => q[0]).sort((a, b) => a - b)[ch.length >> 1], mg = ch.map((q) => q[1]).sort((a, b) => a - b)[ch.length >> 1];
+      const same = pool.filter((e, i) => Math.hypot(ch[i][0] - mr, ch[i][1] - mg) < 0.025);
+      // (the dominant hue mr, mg and lit level are used below to choose clone sources; the colour pool stays broad)
+      const lums = pool.map((e) => lum(e.c)).sort((a, b) => a - b);
+      const litLum = lums[Math.floor(lums.length * 0.7)] || 0.5, minLum = litLum * 0.96;
+      const good = pool.filter((e) => { const [r, g] = chroma(e.c), l = lum(e.c); return Math.hypot(r - mr, g - mg) < 0.03 && l > litLum * 0.85 && l < litLum * 1.3; });
+      for (const e of pool) {
+        const a = e.p.clone().sub(o), x = a.dot(u), y = a.dot(w2);
+        let c = e.c;
+        if (shadowHull && inHull(shadowHull, x, y)) c = new THREE.Color(Math.min(1, c.r * shadowGain[0]), Math.min(1, c.g * shadowGain[1]), Math.min(1, c.b * shadowGain[2]));
+        const l = lum(c);
+        if (l < minLum && l > 0.02) { const g = Math.min(2.5, minLum / l); c = new THREE.Color(Math.min(1, c.r * g), Math.min(1, c.g * g), Math.min(1, c.b * g)); }
+        const key = Math.floor(x / cell) + "," + Math.floor(y / cell);
+        (buckets.get(key) || buckets.set(key, []).get(key)).push({ x, y, c });
+      }
+      // Heights: every scanned splat on this surface, the band against the box included, so a patch splat sits on the
+      // real surface it covers (in the band) or on a blend of the heights round the hole (inside it), never on an
+      // idealised flat plane that would float over dips or sink into bumps.
+      const hb = new Map();
+      for (const e of on) {
+        const a = e.p.clone().sub(o), x = a.dot(u), y = a.dot(w2), key = Math.floor(x / cell) + "," + Math.floor(y / cell);
+        (hb.get(key) || hb.set(key, []).get(key)).push({ x, y, h: n.dot(e.p) - best.d });
+      }
+      const hMemo = new Map();
+      // cached on a grid and blended smoothly between grid points (stepped heights show as bands at a low angle)
+      const hq = cell * 0.35;
+      const hGrid = (i, j) => { const key = i + "," + j; if (!hMemo.has(key)) hMemo.set(key, heightRaw(i * hq, j * hq)); return hMemo.get(key); };
+      const heightAt = (x, y) => {
+        const fx = x / hq, fy = y / hq, i = Math.floor(fx), j = Math.floor(fy), tx = fx - i, ty = fy - j;
+        return (hGrid(i, j) * (1 - tx) + hGrid(i + 1, j) * tx) * (1 - ty) + (hGrid(i, j + 1) * (1 - tx) + hGrid(i + 1, j + 1) * tx) * ty;
+      };
+      const heightRaw = (x, y) => {
+        const bx = Math.floor(x / cell), by = Math.floor(y / cell); let got = [];
+        for (let r = 0; r < 14 && got.length < 10; r++) {
+          for (let i = -r; i <= r; i++) for (let j = -r; j <= r; j++) {
+            if (Math.max(Math.abs(i), Math.abs(j)) !== r) continue;
+            const l = hb.get(bx + i + "," + (by + j)); if (l) got = got.concat(l);
+          }
+        }
+        if (!got.length) return 0;
+        got.sort((a, b) => Math.hypot(a.x - x, a.y - y) - Math.hypot(b.x - x, b.y - y));
+        let sw = 0, sh = 0;
+        for (const g of got.slice(0, 16)) { const w = 1 / (Math.hypot(g.x - x, g.y - y) + step); sw += w; sh += w * g.h; }
+        return sh / sw;
+      };
+      // The patch runs past the edge of the box and fades out across a band, overlapping the real scan, so there's no
+      // hard line where it stops.
+      const feather = Math.max(step * 4, 0.08 * Math.max(m.w, m.d));
+      // Automatic clone stamp: the hole is split into patches, and each patch copies the real on-screen texture of a
+      // nearby piece of the same surface, chosen from a couple of dozen candidates for matching the surface's main
+      // material (hue) and lit brightness, so cobbles, soil and shade are passed over. Patch borders wander a little so
+      // the result reads as soft blotches, not a grid.
+      const toWorld = (x, y) => o.clone().addScaledVector(u, x).addScaledVector(w2, y).addScaledVector(n, heightAt(x, y)).applyMatrix4(M);
+      const nearBox = (x, y) => { const q = o.clone().addScaledVector(u, x).addScaledVector(w2, y);
+        return Math.max(Math.abs(q.x) - hw, q.y - hh, Math.abs(q.z) - hd, -hh - below - q.y) < feather + band; };
+      const T = THREE.MathUtils.clamp(0.45 * Math.min(Math.max(m.w, m.d), 3), 0.2, 1.2);
+      const reach = Math.hypot(hw, hd) + feather + band + T * 0.75;
+      // Anything standing up off this surface (plants, a planter edge, a bollard) is mapped, so no clone source is taken
+      // from a spot where something sits on top of the ground: from the camera, its colour would be copied as "ground".
+      const rq = T / 8, raised = new Set(), Rr = reach * 2.2 + T * 1.5;
+      {
+        const vv = new THREE.Vector3();
+        splat.packedSplats.forEachSplat((i, c, sc, q, op) => {
+          if (op < 0.3) return;
+          vv.copy(c).applyMatrix4(W).applyMatrix4(Mi);
+          const a = vv.sub(o), x = a.dot(u), y = a.dot(w2);
+          if (Math.abs(x) > Rr || Math.abs(y) > Rr) return;
+          const h = n.dot(vv.add(o)) - best.d;
+          if (h < 0.035 || h > 2.5) return;
+          const bi = Math.floor(x / rq), bj = Math.floor(y / rq);
+          for (let di = -1; di <= 1; di++) for (let dj = -1; dj <= 1; dj++) raised.add((bi + di) + "," + (bj + dj));
+        });
+      }
+      const isRaised = (x, y) => raised.has(Math.floor(x / rq) + "," + Math.floor(y / rq));
+      const tileOff = new Map();
+      const offsetFor = (tx, ty) => {
+        const key = tx + "," + ty; if (tileOff.has(key)) return tileOff.get(key);
+        const cx = (tx + 0.5) * T, cy = (ty + 0.5) * T, cands = [];
+        for (let it = 0; it < 26; it++) {
+          const a = Math.random() * Math.PI * 2, d = reach * (0.8 + Math.random() * 1.2), ox = Math.cos(a) * d - cx * 0, oy = Math.sin(a) * d;
+          let sc2 = 0, cnt = 0, bad = false;
+          for (let i = 0; i < 6 && !bad; i++) for (let j = 0; j < 6 && !bad; j++) {
+            const sx = cx + ox + (i / 5 - 0.5) * T, sy = cy + oy + (j / 5 - 0.5) * T;
+            if (nearBox(sx, sy) || isRaised(sx, sy)) { bad = true; break; }
+            const c = seen(toWorld(sx, sy)); if (!c) { bad = true; break; }
+            const [r, g] = chroma(c);
+            sc2 += Math.hypot(r - mr, g - mg) * 20 + Math.max(0, litLum * 0.92 - lum(c)) * 4 + Math.max(0, lum(c) - litLum * 1.25) * 2; cnt++;
+          }
+          if (bad || !cnt) continue;
+          cands.push({ off: [ox, oy], score: sc2 / cnt });
+        }
+        const best = cands.sort((a, b) => a.score - b.score).slice(0, 5).map((c) => c.off);   // best five sources
+        tileOff.set(key, best); return best;
+      };
+      const cloneColour = (x, y) => {
+        // wander the patch borders so they read as soft blotches
+        const wx = x + (Math.sin(y * 7.3 / T) + Math.sin(y * 3.1 / T + 1.7)) * T * 0.12, wy = y + (Math.sin(x * 6.7 / T + 0.4) + Math.sin(x * 2.9 / T)) * T * 0.12;
+        // every copied pixel must still look like the main material (a plant in front of the source, a kerb, a stone):
+        // otherwise try the patch's next-best source, and in the end let the nearest-sample fallback fill it
+        const fromTile = (tx, ty) => {
+          for (const off of offsetFor(tx, ty)) {
+            if (isRaised(x + off[0], y + off[1])) continue;
+            const c = seen(toWorld(x + off[0], y + off[1])); if (!c) continue;
+            const [r, g] = chroma(c), l = lum(c);
+            if (Math.hypot(r - mr, g - mg) > 0.035 || l < litLum * 0.6 || l > litLum * 1.4) continue;
+            if (l < minLum) { const k = Math.min(2, minLum / l); c.setRGB(Math.min(1, c.r * k), Math.min(1, c.g * k), Math.min(1, c.b * k)); }
+            return c;
+          }
+          return null;
+        };
+        // cross-fade near a patch border: blend with the neighbouring patch's copy, so the grain stays crisp but the
+        // seam between two sources dissolves instead of showing as a stepped edge
+        const fx = wx / T, fy = wy / T, tx = Math.floor(fx), ty = Math.floor(fy), px = fx - tx, py = fy - ty, edge = 0.25;
+        const c0 = fromTile(tx, ty); if (!c0) return null;
+        const nx = px < edge ? -1 : px > 1 - edge ? 1 : 0, ny = py < edge ? -1 : py > 1 - edge ? 1 : 0;
+        if (!nx && !ny) return c0;
+        const dEdge = Math.min(nx ? (nx < 0 ? px : 1 - px) : 1, ny ? (ny < 0 ? py : 1 - py) : 1);
+        const c1 = fromTile(tx + (Math.abs(nx) >= Math.abs(ny) && nx ? nx : 0), ty + (Math.abs(nx) >= Math.abs(ny) && nx ? 0 : ny)); if (!c1) return c0;
+        const t = 0.5 * (1 - dEdge / edge);   // 0.5 right on the border, 0 a quarter-patch in
+        return c0.lerp(c1, t);
+      };
+      const qn = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), n.clone().transformDirection(M));
+      // Pointillism, not oil paint: small, tight points at the scan's own grain (its typical splat size), so the cloned
+      // texture stays crisp instead of smearing into broad soft strokes.
+      const gs = grain.slice().sort((a, b) => a - b), med = gs[gs.length >> 1] || step / 3;
+      const dot = THREE.MathUtils.clamp(med * 1.6, 0.006, step);
+      const sc = new THREE.Vector3(dot * 0.5, dot * 0.5, dot * 0.06);
+      for (let x = -R - feather; x <= R + feather; x += dot) for (let y = -R - feather; y <= R + feather; y += dot) {
+        const jx = x + (Math.random() - 0.5) * dot * 0.7, jy = y + (Math.random() - 0.5) * dot * 0.7;
+        const pb = o.clone().addScaledVector(u, jx).addScaledVector(w2, jy);
+        // how far outside the box this point is (0 or less: inside, or in the unscanned layer just under it)
+        const dOut = Math.max(Math.abs(pb.x) - hw, pb.y - hh, Math.abs(pb.z) - hd, -hh - below - pb.y);
+        if (dOut > feather) continue;
+        const t = dOut <= 0 ? 1 : 1 - dOut / feather, fade = t * t * (3 - 2 * t);
+        // colour: cloned from the surface's main material nearby (see cloneColour), else the nearest lit sample
+        let col = cloneColour(jx, jy);
+        if (!col && good.length > 20) col = good[(Math.random() * good.length) | 0].c;
+        if (!col) {
+          let near = null;
+          for (let r = 1; r < 40 && !near; r++) {
+            const bx = Math.floor(jx / cell), by = Math.floor(jy / cell), cand = [];
+            for (let i = -r; i <= r; i++) for (const j of [-r, r]) { cand.push(buckets.get(bx + i + "," + (by + j))); cand.push(buckets.get(bx + j + "," + (by + i))); }
+            const list = cand.filter(Boolean).flat();
+            const okList = list.filter((q) => { const [r, g] = chroma(q.c); return Math.hypot(r - mr, g - mg) < 0.035; });
+            const L = okList.length ? okList : list;
+            if (L.length) { const pick = []; for (let tt = 0; tt < 7; tt++) pick.push(L[(Math.random() * L.length) | 0]); pick.sort((a, b) => lum(a.c) - lum(b.c)); near = pick[3]; }
+          }
+          if (!near) continue;
+          col = near.c;
+        }
+        pb.addScaledVector(n, heightAt(jx, jy) + 0.004);
+        pk.pushSplat(pb.applyMatrix4(M), sc, qn, 0.95 * fade, col);
+        made++;
+      }
+
+    }
+  }
+  showSelected();
+  if (!made) return;
+  healMesh = new SplatMesh({ packedSplats: pk, editable: false, raycastable: false });
+  scene.add(healMesh);
+}
+
+// keep one box-shaped hiding region per remove box (the preview too, so you see the scan vanish as you draw)
+function syncCuts() {
+  for (const c of [...cutEdit.children]) cutEdit.remove(c);
+  const boxes = masses.filter((m) => m.kind === "remove");
+  if (preview && preview.kind === "remove") boxes.push(preview);
+  for (const m of boxes) {
+    const s = new SplatEditSdf({ type: SplatEditSdfType.BOX, opacity: 0, color: new THREE.Color(1, 1, 1) });
+    boxMatrix(m).decompose(s.position, s.quaternion, new THREE.Vector3());
+    s.scale.set(m.w / 2, m.h / 2, m.d / 2);
+    cutEdit.add(s);
+  }
+  cutEdit.visible = boxes.length > 0;
+  clearTimeout(syncCuts.t); syncCuts.t = setTimeout(applyDataCuts, 300);
+}
+// Shadows are drawn from the scan's raw data, which the hiding edit above doesn't touch, so a removed object would
+// still cast its shadow. So the splats inside remove boxes are also made fully transparent in the data itself, with
+// their original values kept so they come back when a box is moved or deleted.
+const cutSaved = new Map();
+function applyDataCuts() {
+  if (!splat?.packedSplats?.packedArray) return;
+  const ps = splat.packedSplats, arr = ps.packedArray;
+  for (const [i, w] of cutSaved) arr[i * 4] = w;
+  cutSaved.clear();
+  const boxes = masses.filter((m) => m.kind === "remove").map((m) => ({ Mi: boxMatrix(m).invert(), hw: m.w / 2, hh: m.h / 2, hd: m.d / 2 }));
+  if (boxes.length) {
+    const W = splat.matrixWorld, v = new THREE.Vector3(), q = new THREE.Vector3();
+    ps.forEachSplat((i, c) => {
+      v.copy(c).applyMatrix4(W);
+      for (const b of boxes) {
+        q.copy(v).applyMatrix4(b.Mi);
+        if (Math.abs(q.x) < b.hw && Math.abs(q.y) < b.hh && Math.abs(q.z) < b.hd) { cutSaved.set(i, arr[i * 4]); arr[i * 4] &= 0x00ffffff; break; }
+      }
+    });
+  }
+  ps.needsUpdate = true; splat.updateVersion?.(); sshadow?.invalidate();
+}
+const byId = (id) => masses.find((m) => m.id === id);
+function select(id) { selected = id; rebuild(); }
+function showSelected() {
+  const m = byId(selected);
+  $("selBox").classList.toggle("hidden", !m);
+  if (!m) return;
+  const rm = m.kind === "remove";
+  $("selTitle").textContent = rm ? "Remove box" : "Mass";
+  $("roofRows").classList.toggle("hidden", rm);
+  $("healRow").classList.toggle("hidden", !rm); $("mHeal").checked = m.heal !== false;
+  $("shadowRow").classList.toggle("hidden", !rm); $("mShadow").checked = !!m.unshadow;
+  const f = (v) => +v.toFixed(3);
+  const mmv = (v) => Math.round(v * 1000);   // shown in millimetres
+  $("mW").value = mmv(m.w); $("mD").value = mmv(m.d); $("mH").value = mmv(m.h); $("mB").value = mmv(m.base);
+  $("mMat").value = m.mat || "white"; $("mRoofMat").value = m.roofMat || "";
+  $("colorRow").classList.toggle("hidden", !MATS[m.mat]?.pickColour); if (m.colour) $("mColor").value = m.colour;
+  $("mTex").value = m.texSize || MATS[m.mat]?.size || ""; $("mTex").disabled = !MATS[m.mat]?.size;
+  $("mMat").closest(".f").classList.toggle("hidden", rm); $("mTex").closest(".f").classList.toggle("hidden", rm);
+  $("mR").value = f(THREE.MathUtils.radToDeg(m.rot)); $("mRoof").value = m.roof; $("mP").value = m.pitch; $("mRidge").value = m.ridge;
+  $("roofRows").classList.toggle("hidden", rm || !!m.poly);
+  const area = m.poly ? polyArea(m.poly) : m.w * m.d;
+  const ridgeH = m.roof === "flat" ? m.h : m.h + (m.roof === "mono" ? (m.ridge === "w" ? m.d : m.w) : (m.ridge === "w" ? m.d : m.w) / 2) * Math.tan(THREE.MathUtils.degToRad(m.pitch));
+  $("mInfo").textContent = rm ? (m.unshadow && healNotes[m.id] ? healNotes[m.id] : "Splats inside this box are hidden.") + (m.tilt ? " Tilted." : "") : `Footprint ${area.toFixed(1)} m² · ridge ${ridgeH.toFixed(2)} m`;
+}
+const fields = { mW: "w", mD: "d", mH: "h", mB: "base", mP: "pitch" };
+for (const id in fields) $(id).onchange = (e) => {
+  const m = byId(selected); if (!m) return; pushHistory();
+  const v = +e.target.value / (id === "mP" ? 1 : 1000), key = fields[id];
+  const nv = id === "mB" ? v : Math.max(0.02, v);
+  // a drawn footprint stretches to the new length / width
+  if (m.poly && (key === "w" || key === "d") && m[key] > 0) { const k = nv / m[key], ax = key === "w" ? 0 : 1; m.poly = m.poly.map((q) => { const r = q.slice(); r[ax] *= k; return r; }); }
+  m[key] = nv; rebuild();
+};
+$("mR").onchange = (e) => { const m = byId(selected); if (!m) return; pushHistory(); m.rot = THREE.MathUtils.degToRad(+e.target.value); rebuild(); };
+$("mShadow").onchange = (e) => { const m = byId(selected); if (!m) return; pushHistory(); m.unshadow = e.target.checked; if (m.unshadow) m.heal = true; rebuild(); };
+$("mHeal").onchange = (e) => { const m = byId(selected); if (!m) return; pushHistory(); m.heal = e.target.checked; rebuild(); };
+$("mMat").onchange = (e) => { const m = byId(selected); if (!m) return; pushHistory(); m.mat = e.target.value; delete m.texSize; rebuild(); updatePrompt(); };
+$("mRoofMat").onchange = (e) => { const m = byId(selected); if (!m) return; pushHistory(); m.roofMat = e.target.value || undefined; rebuild(); updatePrompt(); };
+$("mColor").oninput = (e) => { const m = byId(selected); if (!m) return; m.colour = e.target.value; rebuild(); };
+$("mTex").onchange = (e) => { const m = byId(selected); if (!m) return; pushHistory(); m.texSize = Math.max(0.1, +e.target.value); rebuild(); };
+$("mRoof").onchange = (e) => { const m = byId(selected); if (!m) return; pushHistory(); m.roof = e.target.value; rebuild(); };
+$("mRidge").onchange = (e) => { const m = byId(selected); if (!m) return; pushHistory(); m.ridge = e.target.value; rebuild(); };
+$("bDel").onclick = () => deleteSelected();
+$("bDup").onclick = () => {
+  const m = byId(selected); if (!m) return; pushHistory();
+  const n = { ...m, id: nextId++, cx: m.cx + 1, cz: m.cz + 1, poly: m.poly?.map((q) => q.slice()) }; delete n.group; if (!n.poly) delete n.poly; masses.push(n); select(n.id);
+};
+function deleteSelected() { if (!byId(selected)) return; pushHistory(); masses = masses.filter((m) => m.id !== selected); select(null); }
+function applyOpacity(mt, op) {
+  if (MATS[mt.userData.key]?.glass) return;
+  mt.opacity = op; mt.transparent = op < 0.99; mt.depthWrite = op >= 0.99; mt.needsUpdate = true;
+}
+function setOpacity(op) {
+  for (const mt of liveMats) applyOpacity(mt, op);
+  $("opacity").value = op; $("bGhost").classList.toggle("on", op < 0.99);
+}
+$("opacity").oninput = (e) => setOpacity(+e.target.value);
+$("bGhost").onclick = () => setOpacity(matMass.opacity < 0.99 ? 1 : 0.4);
+$("bUndo").onclick = () => undo();
+
+// ---------- Modes and pointer ----------
+let mode = "select", drawPts = [], preview = null, drag = null, measurePts = [], levelPts = [];
+const keys = { ctrl: false, shift: false };
+function setMode(m) {
+  mode = m; drawPts = []; preview = null; measurePts = []; levelPts = []; clearMarkers(); faceSel = []; lineA = null; poly = null; vcb = ""; lockDir = null; hideRubber(); polyGuideClear();
+  const sculpting = m === "bulge" || m === "flatten";
+  $("popBulge").classList.toggle("hidden", !sculpting);
+  if (sculpting) {
+    $("bgTitle").textContent = m === "bulge" ? "Bulge" : "Flatten";
+    $("bgHRow").classList.toggle("hidden", m !== "bulge"); $("bgKRow").classList.toggle("hidden", m !== "flatten");
+    $("bgHelp").textContent = m === "bulge" ? "Click to bulge · Shift+click to dent · [ ] radius · Ctrl+Z undoes"
+      : "Click to level the surface inside the circle to the ground round it · [ ] radius · Ctrl+Z undoes";
+  } if (bulgeRing) bulgeRing.visible = false;
+  $("calMeasured").textContent = "–";
+  brushRing.visible = false; srcMark.visible = m === "clone" && !!paint.src;
+  document.querySelectorAll("[data-mode]").forEach((b) => b.classList.toggle("on", b.dataset.mode === m));
+  const mb = document.querySelector(`.tool[data-mode="${m}"]`);
+  if (mb?.dataset.dock && mb.dataset.dock !== document.body.dataset.dock) setDock(mb.dataset.dock, true);
+  rebuild(); updateHud();
+}
+// The bottom dock shows either the scan tools (import, remove, clone) or the modelling tools (select and push/pull,
+// draw, line, duplicate); picking a surface, measuring, undo, views and settings are on both.
+function setDock(d, keepMode) {
+  document.body.dataset.dock = d;
+  document.querySelectorAll("[data-setdock]").forEach((b) => b.classList.toggle("on", b.dataset.setdock === d));
+  if (keepMode) return;
+  const mb = document.querySelector(`.tool[data-mode="${mode}"]`);
+  if (mb?.dataset.dock && mb.dataset.dock !== d) setMode(d === "scan" ? "surface" : "select");
+}
+document.querySelectorAll("[data-setdock]").forEach((b) => (b.onclick = () => setDock(b.dataset.setdock)));
+document.querySelectorAll("[data-mode]").forEach((b) => (b.onclick = () => setMode(b.dataset.mode)));
+const isDraw = () => mode === "draw" || mode === "remove";
+const hints = {
+  select: "Drag a face to push / pull · Ctrl+click faces to push several together · Shift+drag to move · Q / E to turn",
+  line: "",
+  draw: ["First corner", "Along the first edge, or type length,width in mm (e.g. 6000,4500) and Enter", "Depth, or type it (mm) and Enter", "Height, or type it (mm) and Enter"],
+  drawV: ["Bottom corner on the face", "Opposite top corner", "Depth out from the face"],
+  surface: "Click a wall, the ground, a terrace, or a face of a mass",
+  ground: "Click a point on the ground in the splat: it becomes level 0.",
+  level: "Click a point in the splat: new masses are drawn from its height.",
+  level3: ["Ground point 1 of 3", "Ground point 2 of 3, well apart", "Ground point 3 of 3"],
+  measure: ["First point", "Second point"],
+  clone: "",
+  remove: ["First corner of the box to remove", "Along the first edge, or type length,width (mm) and Enter", "Depth, or type it (mm)", "Height, or type it (mm)"],
+};
+function updateHud(extra = "") {
+  let h = hints[mode];
+  if (isDraw() && work.kind === "v") h = hints.drawV;
+  if (mode === "clone") h = (paint.src ? "Paint to clone · Alt+click sets a new source" : "Click the area to copy from (Alt+click later to change it)") + ` · brush ${paint.r.toFixed(2)} m, [ ] to resize · Ctrl+Z undoes a stroke`;
+  if (mode === "bulge" || mode === "flatten") h = "";
+  if (mode === "line" && poly) h = poly.phase === "height" ? "Height: move up, or type it (mm) and press Enter; click to finish" : `Click the next corner, or type a length (mm) and Enter · Shift locks the direction · ${poly.pts.length >= 3 ? "click the first corner or press Enter to close" : ""}`;
+  else if (mode === "line") h = lineA ? "Click a second point on the same face: the line runs parallel to an edge and splits the mass there" : "Line: click on the ground to start a footprint, or on a face of a mass to split it";
+  if (Array.isArray(h)) h = h[isDraw() ? drawPts.length : mode === "level3" ? levelPts.length : measurePts.length] ?? "";
+  hud.textContent = (h || "") + (extra ? "  " + extra : "") + (vcb ? `   ⌨ ${vcb} mm` : "");
+}
+
+const el = renderer.domElement;
+el.addEventListener("pointerdown", (e) => {
+  if (e.button !== 0) return;
+  setRay(e);
+  if (mode === "clone") return cloneDown(e);
+  if (mode === "select") {
+    const hit = pickMass();
+    if (!hit) { if (selected != null) select(null); return; }
+    const m = byId(hit.object.userData.massId);
+    const fi = faceOfHit(hit);
+    // Ctrl+click: add or take away a face from the set to push together
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey) {
+      if (hit.object.userData.kind !== "walls") return;
+      const key = { ...fi.n, edge: fi.edge };
+      const i = faceSel.findIndex((f) => f.id === m.id && sameN(f.n, key));
+      if (i >= 0) faceSel.splice(i, 1); else faceSel.push({ id: m.id, n: key });
+      if (selected !== m.id) select(m.id); else refreshFaceHi();
+      updateHud(faceSel.length ? `· ${faceSel.length} face${faceSel.length > 1 ? "s" : ""} selected: drag any of them` : "");
+      return;
+    }
+    const inSel = faceSel.some((f) => f.id === m.id && sameN(f.n, { ...fi.n, edge: fi.edge }));
+    if (!inSel) faceSel = [];
+    if (selected !== m.id) select(m.id);
+    pushHistory();
+    controls.enabled = false;
+    el.setPointerCapture(e.pointerId);
+    if (e.shiftKey) {
+      const p0 = pickPlane(m.base);
+      // pieces split from one mass move together
+      const list = (m.group != null ? masses.filter((x) => x.group === m.group) : [m]).map((x) => ({ x, cx: x.cx, cz: x.cz }));
+      drag = { type: "move", m, p0, cx: m.cx, cz: m.cz, list };
+    } else if (inSel && faceSel.length > 1) {
+      // joint push / pull: every chosen face moves out along its own direction by the same amount; faces of one mass
+      // grow that mass, so the corners between them stay closed (mitred)
+      const ids = [...new Set(faceSel.map((f) => f.id))];
+      drag = { type: "joint", m, world: fi.world, o: hit.point.clone(), faces: faceSel.map((f) => ({ ...f })),
+        snaps: new Map(ids.map((id) => [id, { ...byId(id), poly: byId(id).poly?.map((q) => q.slice()) }])) };
+      drag.t0 = lineParam(drag.o, drag.world);
+    } else {
+      const { nv: n, world, flat } = fi;
+      drag = { type: "push", m, n, world, flat, edge: fi.edge, o: hit.point.clone(), t0: 0, s: { ...m, poly: m.poly?.map((q) => q.slice()) } };
+      drag.t0 = lineParam(drag.o, drag.world);
+    }
+  }
+});
+el.addEventListener("pointermove", (e) => {
+  setRay(e);
+  if (mode === "clone") return cloneMove();
+  if (drag) {
+    const m = drag.m;
+    if (drag.type === "move") {
+      const p = pickPlane(m.base); if (!p || !drag.p0) return;
+      const dx = snapV(drag.cx + p.x - drag.p0.x) - drag.cx, dz = snapV(drag.cz + p.z - drag.p0.z) - drag.cz;
+      for (const it of drag.list) { it.x.cx = it.cx + dx; it.x.cz = it.cz + dz; }
+    } else if (drag.type === "joint") {
+      jointPush(drag, snapV(lineParam(drag.o, drag.world) - drag.t0));
+    } else {
+      const s = drag.s, n = drag.n;
+      const delta = lineParam(drag.o, drag.world) - drag.t0;
+      if (drag.edge != null) { m.poly = polyOffsetEdge(s.poly, drag.edge, snapV(delta)); polyBounds(m); }
+      else if (n.y > 0) m.h = Math.max(0.1, snapV(s.h + delta));
+      else if (n.y < 0) { const nb = snapV(s.base - delta); m.h = Math.max(0.1, s.h + (s.base - nb)); m.base = nb; }
+      else {
+        const along = n.x !== 0 ? "w" : "d";
+        const nv = Math.max(0.1, snapV(s[along] + delta)), grow = nv - s[along];
+        m[along] = nv;
+        m.cx = s.cx + drag.flat.x * grow / 2; m.cz = s.cz + drag.flat.z * grow / 2;
+      }
+    }
+    rebuild(); updateHud(m.poly ? `${polyArea(m.poly).toFixed(1)} m², height ${mm(m.h)}` : `${mm(m.w)} × ${mm(m.d)}, height ${mm(m.h)}`);
+    return;
+  }
+  if (mode === "line" && poly) { polyMove(); return; }
+  if (mode === "line" && lineA) { linePreview(); return; }
+  if (mode === "bulge" || mode === "flatten") { bulgeHover(); return; }
+  if (isDraw() && drawPts.length && work.kind === "v") {
+    if (drawPts.length === 1) {
+      const p = pickDraw(); if (!p) return;
+      preview = { ...wallRect(drawPts[0], p, 0.02), kind: drawKind(), tilt: tiltOf() }; rebuild();
+      updateHud(`${preview.w.toFixed(2)} wide × ${preview.h.toFixed(2)} m high`);
+    } else {
+      preview = { ...wallRect(drawPts[0], drawPts[1], snapV(lineParam(retilt(wallC), retiltDir(work.n))) || 0.1), kind: drawKind(), tilt: tiltOf() }; rebuild();
+      updateHud(`${preview.w.toFixed(2)} × ${preview.h.toFixed(2)} m, ${preview.d.toFixed(2)} m out from the wall`);
+    }
+    return;
+  }
+  if (isDraw() && drawPts.length) {
+    const [A, B, C] = drawPts;
+    if (drawPts.length === 1) {
+      const p = pickDraw(); if (!p) return;
+      rectInf = inferDir(A, p, null);
+      const B = A.clone().addScaledVector(rectInf.dir, snapV(rectInf.len));
+      clearMarkers(); marker(retilt(A)); showRubber(A, B, AXIS_COL[rectInf.kind]);
+      updateHud(`edge ${mm(B.distanceTo(A))}`);
+    } else if (drawPts.length === 2) {
+      const p = pickDraw(); if (!p) return;
+      preview = { ...rectFrom(A, B, p, 0.05), kind: drawKind(), tilt: tiltOf() }; rebuild();
+      updateHud(`${mm(preview.w)} × ${mm(preview.d)}`);
+    } else if (drawPts.length === 3) {
+      const c = new THREE.Vector3(preview.cx, level, preview.cz);
+      preview.h = Math.max(0.1, snapV(lineParam(retilt(c), retiltDir(UP)))); rebuild();
+      updateHud(`${mm(preview.w)} × ${mm(preview.d)}, height ${mm(preview.h)}`);
+    }
+  }
+});
+el.addEventListener("pointerup", (e) => {
+  if (mode === "clone" && cloneUp(e)) return;
+  if (drag) { drag = null; controls.enabled = true; el.releasePointerCapture(e.pointerId); updateHud(); }
+});
+// clicks (not drags) for the click-driven modes
+let downAt = null;
+el.addEventListener("pointerdown", (e) => { downAt = [e.clientX, e.clientY]; });
+el.addEventListener("click", (e) => {
+  if (!downAt || Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) > 5) return;
+  setRay(e);
+  if (isDraw()) return drawClick();
+  if (mode === "line") { if (poly) return polyClick(); if (!lineA) { const mh = pickMass(); if (!mh || mh.object.userData.kind !== "walls") return polyClick(); } return lineClick(); }
+  if (mode === "bulge") return bulgeClick(e.shiftKey);
+  if (mode === "flatten") return flattenClick();
+  if (mode === "surface") {
+    // a face of one of your masses: exactly flat, no fitting needed
+    const mh = pickMass();
+    if (mh && mh.object.userData.kind === "walls") {
+      const m = byId(mh.object.userData.massId), ln = mh.face.normal;
+      if (ln.y > 0.5) { setLevel(m.base + m.h); surfPatch.visible = false; surfGrid.visible = false; setMode("draw"); updateHud("· top of the mass"); return; }
+      if (Math.abs(ln.y) < 0.5) {
+        const n = ln.clone().setY(0).normalize().applyAxisAngle(UP, m.rot);
+        const f = { kind: "v", n, o: mh.point.clone(), tilt: 90, radius: 0.3 };
+        showSurface(f);
+        work = { kind: "v", o: f.o.clone(), n: n.clone(), u: new THREE.Vector3().crossVectors(UP, n).normalize() };
+        $("surfInfo").textContent = "Plane: face of a mass";
+        setMode("draw"); updateHud("· side of the mass"); return;
+      }
+    }
+    if (mh && mh.object.userData.kind === "roof") { updateHud("That's a roof slope: drawing on slopes isn't supported yet."); return; }
+    const p = pickSplat(); if (!p) { updateHud("Click on the scan itself."); return; }
+    const f = fitSurface(p);
+    if (f.error) { updateHud(f.error); return; }
+    showSurface(f);
+    if (f.kind !== "s") return askSquareOrFollow(f);
+    if (f.kind === "s") { updateHud(`Sloped (${f.tilt.toFixed(0)}°): slopes aren't supported yet. Pick a level or upright surface.`); return; }
+    if (f.kind === "h") {
+      setLevel(f.o.y); setMode("draw");
+      updateHud(`· level surface at ${f.o.y.toFixed(2)} m`);
+    } else {
+      work = { kind: "v", o: f.o.clone(), n: f.n.clone(), u: new THREE.Vector3().crossVectors(UP, f.n).normalize() };
+      $("surfInfo").textContent = `Plane: wall (${f.tilt.toFixed(1)}° → 90°)`;
+      setMode("draw");
+      updateHud("· upright surface, squared to 90°");
+    }
+    return;
+  }
+  if (mode === "ground") {
+    const p = pickSplat(); if (!p || !splat) return;
+    splat.position.y -= p.y; controls.target.y -= p.y; camera.position.y -= p.y; groundY = 0; setLevel(0);
+    setMode("select"); wizAfter("ground");
+  } else if (mode === "level") {
+    const p = pickAny(); if (!p) return; setLevel(p.y); setMode("draw");
+  } else if (mode === "level3") {
+    const p = pickSplat(); if (!p || !splat) return;
+    levelPts.push(p); marker(p); $("wLevelCount").textContent = `${levelPts.length} / 3`;
+    if (levelPts.length === 3) {
+      const [a, b, c] = levelPts;
+      const n = b.clone().sub(a).cross(c.clone().sub(a)).normalize();
+      if (n.y < 0) n.negate();
+      const q = new THREE.Quaternion().setFromUnitVectors(n, UP);
+      const axis = new THREE.Vector3(), ang = 2 * Math.acos(Math.min(1, q.w));
+      if (ang > 1e-6) { axis.set(q.x, q.y, q.z).normalize(); rotateAbout(splat, axis, ang, a); }
+      splat.position.y -= a.y; groundY = 0; setLevel(0);
+      controls.target.copy(a).setY(0);
+      setMode("select"); wizAfter("level");
+    } else updateHud();
+  } else if (mode === "measure") {
+    const p = pickAny(); if (!p) return;
+    if (measurePts.length === 2) { measurePts = []; clearMarkers(); }
+    measurePts.push(p); marker(p);
+    if (measurePts.length === 2) {
+      const d = measurePts[0].distanceTo(measurePts[1]);
+      $("calMeasured").textContent = d.toFixed(3); $("calTrue").value = d.toFixed(2);
+      updateHud(`· ${d.toFixed(3)} (click again to measure afresh)`);
+    } else updateHud();
+  }
+});
+el.addEventListener("dblclick", (e) => { setRay(e); const p = pickAny(); if (p) controls.target.copy(p); });
+
+// ---------- Faces: several at once, and splitting with a line ----------
+var faceSel = [], lineA = null, faceHi = null;   // (var: rebuild can run before this point in the file)
+const sameN = (a, b) => (a.edge ?? -1) === (b.edge ?? -1) && a.x === b.x && a.y === b.y && a.z === b.z;
+// a picked face as its outward direction in the mass's own frame (one of ±x, ±y, ±z), in the world, and on plan
+function faceOfHit(hit) {
+  const m = byId(hit.object.userData.massId);
+  if (m.poly && hit.object.userData.poly) {
+    const wt = hit.object.geometry.userData.wallTris;
+    if (hit.faceIndex < wt) {
+      const e = Math.floor(hit.faceIndex / 2), [nx, nz] = polyEdgeN(m.poly, e);
+      const nv = new THREE.Vector3(nx, 0, nz);
+      return { n: { x: 0, y: 0, z: 0 }, edge: e, nv, world: nv.clone().transformDirection(hit.object.matrixWorld), flat: nv.clone().applyAxisAngle(UP, m.rot) };
+    }
+    const up = hit.face.normal.y > 0 ? 1 : -1, nv = new THREE.Vector3(0, up, 0);
+    return { n: { x: 0, y: up, z: 0 }, nv, world: nv.clone().transformDirection(hit.object.matrixWorld), flat: nv.clone() };
+  }
+  let kind = hit.object.userData.kind, n = hit.face.normal.clone();
+  if (kind === "roof" || Math.abs(n.y) > 0.5) n = new THREE.Vector3(0, n.y < -0.5 && kind === "walls" ? -1 : 1, 0);
+  else n.set(Math.round(n.x), 0, Math.round(n.z));
+  const world = n.clone().transformDirection(hit.object.matrixWorld);   // includes any tilt
+  const flat = n.clone().applyAxisAngle(UP, m.rot);                     // in the mass's own (untilted) frame
+  return { n: { x: n.x, y: n.y, z: n.z }, nv: n, world, flat };
+}
+function jointPush(dr, delta) {
+  for (const [id, s] of dr.snaps) {
+    const m = byId(id); if (!m) continue;
+    Object.assign(m, { w: s.w, d: s.d, h: s.h, base: s.base, cx: s.cx, cz: s.cz });
+    if (s.poly) m.poly = s.poly.map((q) => q.slice());
+    for (const f of dr.faces) {
+      if (f.id !== id) continue;
+      if (f.n.edge != null) { m.poly = polyOffsetEdge(m.poly, f.n.edge, delta); polyBounds(m); continue; }
+      if (f.n.y > 0) m.h = Math.max(0.05, m.h + delta);
+      else if (f.n.y < 0) { const g = Math.min(delta, m.h - 0.05); m.base -= g; m.h += g; }
+      else {
+        const along = f.n.x !== 0 ? "w" : "d", g = Math.max(0.05, m[along] + delta) - m[along];
+        m[along] += g;
+        const fl = new THREE.Vector3(f.n.x, 0, f.n.z).applyAxisAngle(UP, s.rot);
+        m.cx += fl.x * g / 2; m.cz += fl.z * g / 2;
+      }
+    }
+  }
+  rebuild(); updateHud(`· ${dr.faces.length} faces pushed ${delta >= 0 ? "out" : "in"} ${Math.abs(delta).toFixed(2)} m`);
+}
+// Highlight the chosen faces
+function refreshFaceHi() {
+  if (!faceHi) { faceHi = new THREE.Group(); scene.add(faceHi); }
+  faceHi.clear();
+  const mat = new THREE.MeshBasicMaterial({ color: 0xf08a24, transparent: true, opacity: 0.35, side: THREE.DoubleSide, depthWrite: false,
+    polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+  for (const f of faceSel || []) {
+    const m = byId(f.id); if (!m || m.tilt) continue;
+    const g = new THREE.Group(); g.position.set(m.cx, m.base, m.cz); g.rotation.y = m.rot;
+    let q;
+    if (m.poly && f.n.edge != null) {
+      const P = m.poly, i = f.n.edge, [x1, z1] = P[i], [x2, z2] = P[(i + 1) % P.length], [nx, nz] = polyEdgeN(P, i), o = 0.004;
+      const gq = new THREE.BufferGeometry().setFromPoints([[x1, 0, z1], [x2, 0, z2], [x2, m.h, z2], [x1, 0, z1], [x2, m.h, z2], [x1, m.h, z1]].map(([x, y, z]) => new THREE.Vector3(x + nx * o, y, z + nz * o)));
+      q = new THREE.Mesh(gq, mat);
+    } else if (m.poly && f.n.y) {
+      q = new THREE.Mesh(new THREE.ShapeGeometry(new THREE.Shape(m.poly.map(([x, z]) => new THREE.Vector2(x, -z)))), mat);
+      q.rotation.x = -Math.PI / 2; q.position.y = f.n.y > 0 ? m.h + 0.004 : -0.004;
+    } else if (f.n.x) { q = new THREE.Mesh(new THREE.PlaneGeometry(m.d, m.h), mat); q.rotation.y = f.n.x * Math.PI / 2; q.position.set(f.n.x * m.w / 2, m.h / 2, 0); }
+    else if (f.n.z) { q = new THREE.Mesh(new THREE.PlaneGeometry(m.w, m.h), mat); q.rotation.y = f.n.z > 0 ? 0 : Math.PI; q.position.set(0, m.h / 2, f.n.z * m.d / 2); }
+    else { q = new THREE.Mesh(new THREE.PlaneGeometry(m.w, m.d), mat); q.rotation.x = -f.n.y * Math.PI / 2; q.position.set(0, f.n.y > 0 ? m.h : 0, 0); }
+    g.add(q); faceHi.add(g);
+  }
+}
+// A point in a mass's own frame: x across its width, y up from its base, z across its depth
+const toLocal = (m, p) => p.clone().sub(new THREE.Vector3(m.cx, m.base, m.cz)).applyAxisAngle(UP, -m.rot);
+// Where a line from A to B (both on one face) would split the mass: along which axis, and where
+function lineSplit(m, n, A, B) {
+  const axes = n.y ? ["x", "z"] : n.x ? ["z", "y"] : ["x", "y"];
+  const d = B.clone().sub(A), u = Math.abs(d[axes[0]]), v = Math.abs(d[axes[1]]);
+  if (Math.max(u, v) < 0.02) return null;
+  const runs = u >= v ? 0 : 1, cut = axes[1 - runs];
+  if (Math.atan2(Math.min(u, v), Math.max(u, v)) > THREE.MathUtils.degToRad(15)) return { err: "Lines need to run parallel to an edge of the face (sloping lines aren't supported yet)." };
+  const c = (A[cut] + B[cut]) / 2;
+  const len = cut === "y" ? m.h : cut === "x" ? m.w : m.d, from = cut === "y" ? 0 : -len / 2;
+  const at = THREE.MathUtils.clamp(snapV(c - from), 0.02, len - 0.02);   // distance from the low side
+  if (!(at > 0.019 && at < len - 0.019)) return null;
+  return { axis: cut, at, len };
+}
+function lineClick() {
+  const hit = pickMass();
+  if (!hit || hit.object.userData.kind !== "walls") { updateHud("· click on a face of a mass"); return; }
+  const m = byId(hit.object.userData.massId);
+  if (m.tilt) { updateHud("· lines on tilted masses aren't supported yet"); return; }
+  if (m.poly) { updateHud("· splitting works on rectangular masses for now"); return; }
+  const fi = faceOfHit(hit), P = toLocal(m, hit.point);
+  if (!lineA) { lineA = { id: m.id, n: fi.n, p: P }; clearMarkers(); marker(hit.point); updateHud(); return; }
+  if (lineA.id !== m.id || !sameN(lineA.n, fi.n)) { updateHud("· the second point has to be on the same face"); return; }
+  const sp = lineSplit(m, lineA.n, lineA.p, P);
+  if (!sp) { updateHud("· too short: click a second point further along"); return; }
+  if (sp.err) { updateHud("· " + sp.err); return; }
+  const r = splitMass(m, sp.axis, sp.at);
+  lineA = null; clearMarkers(); faceHi && refreshFaceHi();
+  updateHud(r ? "· " + r : "· split: push / pull either part (V)");
+}
+function linePreview() {
+  const hit = pickMass(); clearMarkers();
+  const m = byId(lineA.id); if (!m) return;
+  marker(new THREE.Vector3(lineA.p.x, lineA.p.y, lineA.p.z).applyAxisAngle(UP, m.rot).add(new THREE.Vector3(m.cx, m.base, m.cz)));
+  if (!hit || hit.object.userData.massId !== m.id) return;
+  const sp = lineSplit(m, lineA.n, lineA.p, toLocal(m, hit.point));
+  if (!sp || sp.err) { updateHud(sp?.err ? "· " + sp.err : undefined); return; }
+  // show the cut as a loop round the mass
+  const hw = m.w / 2, hd = m.d / 2, pts = [];
+  if (sp.axis === "y") pts.push([-hw, sp.at, -hd], [hw, sp.at, -hd], [hw, sp.at, hd], [-hw, sp.at, hd]);
+  else if (sp.axis === "x") { const x = -hw + sp.at; pts.push([x, 0, -hd], [x, m.h, -hd], [x, m.h, hd], [x, 0, hd]); }
+  else { const z = -hd + sp.at; pts.push([-hw, 0, z], [-hw, m.h, z], [hw, m.h, z], [hw, 0, z]); }
+  const o = new THREE.Vector3(m.cx, m.base, m.cz);
+  const loop = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(pts.map((q) => new THREE.Vector3(...q).applyAxisAngle(UP, m.rot).add(o))),
+    new THREE.LineBasicMaterial({ color: 0xf08a24, depthTest: false }));
+  loop.renderOrder = 999; markers.add(loop);
+  updateHud(`· ${sp.at.toFixed(2)} m / ${(sp.len - sp.at).toFixed(2)} m`);
+}
+// Split a box mass in two along one of its own axes. The pieces stay a group (Shift+drag moves them together).
+function splitMass(m, axis, at) {
+  if (axis !== "y" && m.roof && m.roof !== "flat") return "Upright splits work on flat-roofed masses for now: set its roof to flat first.";
+  pushHistory();
+  const group = m.group ?? (Math.max(0, ...masses.map((x) => x.group ?? 0)) + 1);
+  const b = { ...m, id: nextId++, group }; m.group = group;
+  if (axis === "y") { b.base = m.base + at; b.h = m.h - at; m.h = at; m.roof = "flat"; }
+  else {
+    const key = axis === "x" ? "w" : "d", len = m[key], lo = at, hi = len - at;
+    const dir = new THREE.Vector3(axis === "x" ? 1 : 0, 0, axis === "z" ? 1 : 0).applyAxisAngle(UP, m.rot);
+    const c0 = new THREE.Vector3(m.cx, 0, m.cz);
+    const cLo = c0.clone().addScaledVector(dir, -len / 2 + lo / 2), cHi = c0.clone().addScaledVector(dir, len / 2 - hi / 2);
+    m[key] = lo; m.cx = cLo.x; m.cz = cLo.z; b[key] = hi; b.cx = cHi.x; b.cz = cHi.z;
+  }
+  masses.push(b); select(b.id);
+  return null;
+}
+
+// ---------- Drawing like SketchUp: typed sizes in mm, footprints of any shape, direction snapping ----------
+var vcb = "", poly = null, lockDir = null, rectInf = null, rubber = null, polyGuide = null;
+const AXIS_COL = { x: 0xe0453a, z: 0x3fae5a, perp: 0xd04fd8, par: 0xd04fd8, free: 0x1d1f24 };
+function showRubber(a, b, col) {
+  if (!rubber) { rubber = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ depthTest: false })); rubber.renderOrder = 999; scene.add(rubber); }
+  rubber.geometry.setFromPoints([retilt(a), retilt(b)]); rubber.material.color.setHex(col); rubber.visible = true;
+}
+function hideRubber() { if (rubber) rubber.visible = false; }
+function polyGuideClear() { if (polyGuide) polyGuide.visible = false; }
+function drawPolyGuide(extra) {
+  if (!polyGuide) { polyGuide = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xf08a24, depthTest: false })); polyGuide.renderOrder = 998; scene.add(polyGuide); }
+  polyGuide.geometry.dispose(); polyGuide.geometry = new THREE.BufferGeometry().setFromPoints([...poly.pts, ...(extra ? [extra] : [])].map(retilt));
+  polyGuide.visible = true;
+}
+const drawingNow = () => (isDraw() && drawPts.length > 0) || (mode === "line" && !!poly);
+// From a point towards the mouse: snapped to the red or green axis, or square to / along the last edge, when it's
+// within 5° of one; otherwise free. Shift (held) locks whatever direction it's on.
+function inferDir(from, raw, prev) {
+  const v = raw.clone().sub(from); v.y = 0;
+  if (lockDir) { const l = v.dot(lockDir.dir); return { dir: lockDir.dir.clone().multiplyScalar(l < 0 ? -1 : 1), len: Math.abs(l), kind: lockDir.kind }; }
+  const len = v.length();
+  if (len < 1e-6) return { dir: new THREE.Vector3(1, 0, 0), len: 0, kind: "free" };
+  v.divideScalar(len);
+  const cands = [];
+  if (prev && prev.lengthSq() > 1e-9) {
+    const pv = prev.clone().setY(0).normalize(), q = new THREE.Vector3(-pv.z, 0, pv.x);
+    cands.push([q, "perp"], [q.clone().negate(), "perp"], [pv, "par"], [pv.clone().negate(), "par"]);
+  }
+  cands.push([new THREE.Vector3(1, 0, 0), "x"], [new THREE.Vector3(-1, 0, 0), "x"], [new THREE.Vector3(0, 0, 1), "z"], [new THREE.Vector3(0, 0, -1), "z"]);
+  const cos5 = Math.cos(THREE.MathUtils.degToRad(5));
+  for (const [d, k] of cands) if (v.dot(d) > cos5) return { dir: d.clone(), len: len * v.dot(d), kind: k };
+  return { dir: v, len, kind: "free" };
+}
+function screenPx(p) { const v = retilt(p.clone()).project(camera), r = el.getBoundingClientRect(); return [(v.x + 1) / 2 * r.width, (1 - v.y) / 2 * r.height]; }
+function polyMassFrom(pts, h) {
+  const xs = pts.map((p) => p.x), zs = pts.map((p) => p.z);
+  const cx = (Math.min(...xs) + Math.max(...xs)) / 2, cz = (Math.min(...zs) + Math.max(...zs)) / 2;
+  const m = { id: -1, kind: "mass", poly: pts.map((p) => [p.x - cx, p.z - cz]), cx, cz, rot: 0, w: 0, d: 0, h, base: level,
+    roof: "flat", pitch: 40, ridge: "w", tilt: tiltOf() };
+  polyBounds(m); return m;
+}
+function polyClick() {
+  if (!poly) {
+    if (work.kind === "v") { updateHud("· footprints are drawn on level surfaces: pick the ground or a level (S), or use the rectangle (D) on walls"); return; }
+    const p = pickDraw(); if (!p) return;
+    poly = { pts: [p], phase: "draw" }; drawPolyGuide(); updateHud(); return;
+  }
+  if (poly.phase === "draw") {
+    if (!poly.next) return;
+    if (poly.closing) return polyClose();
+    if (poly.next.distanceTo(poly.pts[poly.pts.length - 1]) < 0.02) return;
+    poly.pts.push(poly.next.clone()); drawPolyGuide(); updateHud();
+  } else polyFinish();
+}
+function polyMove() {
+  const p = pickDraw(); if (!p) return;
+  if (poly.phase === "height") {
+    const c = new THREE.Vector3(preview.cx, level, preview.cz);
+    poly.h = Math.max(0.05, snapV(lineParam(retilt(c), retiltDir(UP))));
+    preview.h = poly.h; rebuild(); updateHud(`height ${mm(poly.h)}`); return;
+  }
+  const a = poly.pts[poly.pts.length - 1], prev = poly.pts.length > 1 ? a.clone().sub(poly.pts[poly.pts.length - 2]) : null;
+  const inf = inferDir(a, p, prev); poly.inf = inf;
+  poly.next = a.clone().addScaledVector(inf.dir, snapV(inf.len));
+  poly.closing = false;
+  if (poly.pts.length >= 3) {
+    const [x0, y0] = screenPx(poly.pts[0]), [x1, y1] = screenPx(p);
+    if (Math.hypot(x1 - x0, y1 - y0) < 14) { poly.next = poly.pts[0].clone(); poly.closing = true; }
+  }
+  showRubber(a, poly.next, poly.closing ? 0xf08a24 : AXIS_COL[inf.kind]); drawPolyGuide(poly.next);
+  const ang = prev ? Math.round(THREE.MathUtils.radToDeg(Math.acos(THREE.MathUtils.clamp(prev.clone().normalize().dot(inf.dir), -1, 1)))) : null;
+  updateHud(`· ${mm(poly.next.distanceTo(a))}${ang != null ? ` · turn ${ang}°` : ""}${poly.closing ? " · close" : ""}`);
+}
+function polyClose() {
+  if (poly.pts.length < 3) { updateHud("· a footprint needs at least three corners"); return; }
+  poly.phase = "height"; poly.h = 0.1; hideRubber();
+  preview = polyMassFrom(poly.pts, 0.1); polyGuideClear(); rebuild(); updateHud();
+}
+function polyFinish() {
+  pushHistory();
+  const m = finishMass({ ...polyMassFrom(poly.pts, poly.h), id: nextId++ });
+  masses.push(m); poly = null; preview = null; polyGuideClear(); hideRubber(); select(m.id); updateHud();
+}
+function rectExact(A, B, P) {
+  const u = B.clone().sub(A).setY(0); const w = u.length(); u.normalize();
+  const n = new THREE.Vector3(-u.z, 0, u.x); let d = P.clone().sub(A).dot(n); if (d < 0) { n.negate(); d = -d; }
+  const c = A.clone().addScaledVector(u, w / 2).addScaledVector(n, d / 2);
+  return { id: -1, cx: c.x, cz: c.z, rot: Math.atan2(-u.z, u.x), w: Math.max(0.02, w), d: Math.max(0.02, d), h: 0.1, base: level, roof: "flat", pitch: 40, ridge: "w" };
+}
+// Enter after typing: what the numbers mean depends on the step you're on
+function applyTyped() {
+  const vals = vcb.split(/[,;xX*]/).map((t) => parseFloat(t)).filter((v) => isFinite(v) && v > 0).map((v) => v / 1000);
+  vcb = "";
+  if (mode === "line" && poly) {
+    if (!vals.length) { if (poly.phase === "draw") polyClose(); else polyFinish(); return; }
+    if (poly.phase === "height") { poly.h = vals[0]; polyFinish(); return; }
+    const a = poly.pts[poly.pts.length - 1], dir = poly.inf?.dir || new THREE.Vector3(1, 0, 0);
+    poly.pts.push(a.clone().addScaledVector(dir, vals[0])); poly.next = null; drawPolyGuide(); updateHud(); return;
+  }
+  if (!vals.length || !drawPts.length) { updateHud(); return; }
+  const raw = pickDraw();
+  if (work.kind === "v") {
+    const A = drawPts[0];
+    if (drawPts.length === 1) {
+      const su = raw ? Math.sign(raw.clone().sub(A).dot(work.u)) || 1 : 1, sv = raw ? Math.sign(raw.y - A.y) || 1 : 1;
+      const W = vals[0], H = vals[1] ?? vals[0];
+      return drawClick(A.clone().addScaledVector(work.u, su * W).add(new THREE.Vector3(0, sv * H, 0)));
+    }
+    if (drawPts.length === 2 && preview) { preview = { ...wallRect(drawPts[0], drawPts[1], vals[0]), kind: drawKind(), tilt: tiltOf() }; return drawClick(); }
+    return;
+  }
+  const A = drawPts[0];
+  if (drawPts.length === 1) {
+    if (vals.length >= 2) {
+      // length along the red axis, width along the green one, towards wherever the mouse is
+      const sx = raw ? Math.sign(raw.x - A.x) || 1 : 1, sz = raw ? Math.sign(raw.z - A.z) || 1 : 1;
+      const B = A.clone().add(new THREE.Vector3(sx * vals[0], 0, 0)), P = A.clone().add(new THREE.Vector3(0, 0, sz * vals[1]));
+      drawPts.push(B); marker(retilt(B)); return drawClick(P);
+    }
+    const inf = rectInf || { dir: new THREE.Vector3(1, 0, 0) };
+    return drawClick(A.clone().addScaledVector(inf.dir, vals[0]));
+  }
+  if (drawPts.length === 2) {
+    const B = drawPts[1], u = B.clone().sub(A).setY(0).normalize(), n = new THREE.Vector3(-u.z, 0, u.x);
+    const sg = raw ? Math.sign(raw.clone().sub(A).dot(n)) || 1 : 1;
+    return drawClick(A.clone().addScaledVector(n, sg * vals[0]));
+  }
+  if (drawPts.length === 3 && preview) { preview.h = vals[0]; return drawClick(); }
+}
+
+// ---------- Bulge: sculpt the scan ----------
+// Moves the scan's splats out along the surface (or in, for a dent) inside a circle. "Edge" sets how it meets the
+// surface round it: sharp is a flat-topped step with no fillet, bell is a smooth bell curve. Where the surface gets
+// stretched (the sides of a tall or sharp bulge), copies of the nearby splats fill the gap so no holes open up; a dent
+// just packs splats closer, so nothing is taken away. Each bulge can be undone exactly.
+const bulge = { r: 0.3, h: 0.1, soft: 0.6, strokes: [], n: new THREE.Vector3(0, 1, 0) };
+let bulgeMesh = null;
+var bulgeRing = new THREE.Mesh(new THREE.RingGeometry(0.96, 1, 72), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthTest: false }));
+bulgeRing.renderOrder = 999; bulgeRing.visible = false; scene.add(bulgeRing);
+const readBulge = () => { bulge.r = Math.max(0.02, +$("bgR").value / 1000); bulge.h = Math.max(0.001, +$("bgH").value / 1000); bulge.soft = +$("bgS").value; bulge.k = +$("bgK").value; };
+for (const id of ["bgR", "bgH", "bgS", "bgK"]) $(id).oninput = () => { readBulge(); bulgeRing.scale.setScalar(bulge.r); };
+function setBulgeR(r) { bulge.r = THREE.MathUtils.clamp(r, 0.02, 20); $("bgR").value = Math.round(bulge.r * 1000); bulgeRing.scale.setScalar(bulge.r); }
+function bulgeProfile(t) {
+  if (t >= 1) return 0;
+  const s = Math.max(1e-3, bulge.soft);
+  if (t <= 1 - s) return 1;
+  return 0.5 + 0.5 * Math.cos(Math.PI * (t - (1 - s)) / s);
+}
+function bulgeHover() {
+  const p = pickSplat(); if (!p) { bulgeRing.visible = false; return; }
+  bulgeRing.visible = true; bulgeRing.position.copy(p).addScaledVector(bulge.n, 0.004);
+  bulgeRing.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), bulge.n); bulgeRing.scale.setScalar(bulge.r);
+}
+// Spark's packed format: the turn of a splat is stored in 24 bits (an octahedral axis plus an angle) and its sizes
+// as logs in 8 bits each. These write them back for a splat whose position, turn and size the bulge has changed.
+function encQuat(q) {
+  const qn = q.clone().normalize(); if (qn.w < 0) qn.set(-qn.x, -qn.y, -qn.z, -qn.w);
+  const theta = 2 * Math.acos(Math.min(1, qn.w)), xyz = Math.hypot(qn.x, qn.y, qn.z);
+  const ax = xyz < 1e-6 ? [1, 0, 0] : [qn.x / xyz, qn.y / xyz, qn.z / xyz];
+  const sum = Math.abs(ax[0]) + Math.abs(ax[1]) + Math.abs(ax[2]);
+  let px = ax[0] / sum, py = ax[1] / sum;
+  if (ax[2] < 0) { const t = px; px = (1 - Math.abs(py)) * (px >= 0 ? 1 : -1); py = (1 - Math.abs(t)) * (py >= 0 ? 1 : -1); }
+  return [Math.round((px * 0.5 + 0.5) * 255), Math.round((py * 0.5 + 0.5) * 255), Math.round(theta * (255 / Math.PI))];
+}
+function encScale(v, enc) {
+  const lo = enc?.lnScaleMin ?? -12, hi = enc?.lnScaleMax ?? 9;
+  return v < Math.exp(-30) ? 0 : Math.min(255, Math.max(1, Math.round((Math.log(v) - lo) * (254 / (hi - lo))) + 1));
+}
+function writeSplat(arr, i, enc, Wi, posW, qLocal, sc) {
+  const q = posW.clone().applyMatrix4(Wi);
+  const hx = THREE.DataUtils.toHalfFloat(q.x), hy = THREE.DataUtils.toHalfFloat(q.y), hz = THREE.DataUtils.toHalfFloat(q.z);
+  const [u, v, a] = encQuat(qLocal);
+  arr[i * 4 + 1] = (hx | (hy << 16)) >>> 0;
+  arr[i * 4 + 2] = (hz | (u << 16) | (v << 24)) >>> 0;
+  arr[i * 4 + 3] = (encScale(sc.x, enc) | (encScale(sc.y, enc) << 8) | (encScale(sc.z, enc) << 16) | (a << 24)) >>> 0;
+}
+function bulgeClick(dent) {
+  if (!splat?.packedSplats?.packedArray) return;
+  const t0 = performance.now();
+  readBulge();
+  const p = pickSplat(); if (!p) { updateHud("· click on the scan"); return; }
+  const f = fitSurface(p);
+  const n = f.error ? UP.clone() : f.raw.clone().normalize();
+  if (n.dot(camera.position.clone().sub(p)) < 0) n.negate();
+  bulge.n.copy(n);
+  const R = bulge.r, H = (dent ? -1 : 1) * bulge.h, depth = Math.max(R * 0.35, Math.abs(H) + 0.05);
+  const ps = splat.packedSplats, arr = ps.packedArray, enc = ps.splatEncoding, W = splat.matrixWorld, Wi = W.clone().invert(), k = splat.scale.x;
+  const Qw = splat.getWorldQuaternion(new THREE.Quaternion()), Qwi = Qw.clone().invert();
+  const idx = [], w1 = [], w2 = [], w3 = [], fill = [];
+  const cw = new THREE.Vector3(), v = new THREE.Vector3(), rh = new THREE.Vector3(), Rt = new THREE.Quaternion();
+  const prof = (r) => H * bulgeProfile(Math.max(0, r) / R), eps = Math.max(R * 0.01, 0.002);
+  ps.forEachSplat((i, c, sc, quat, op, col) => {
+    if (op < 0.02) return;
+    cw.copy(c).applyMatrix4(W); v.copy(cw).sub(p);
+    const along = v.dot(n); if (Math.abs(along) > depth) return;
+    rh.copy(v).addScaledVector(n, -along); const r = rh.length(); if (r >= R) return;
+    const d = prof(r); if (Math.abs(d) < 1e-5) return;
+    if (r > 1e-6) rh.divideScalar(r); else rh.set(0, 0, 0);
+    // the slope of the new surface here: turn the splat to lie along it, and stretch it along the slope so the
+    // surface stays closed (a splat left lying flat on a slope is what looks fluffy)
+    const g = (prof(r + eps) - prof(r - eps)) / (2 * eps);
+    const n2 = n.clone().addScaledVector(rh, -g).normalize();
+    Rt.setFromUnitVectors(n, n2);
+    const qL = Qwi.clone().multiply(Rt).multiply(Qw).multiply(quat);
+    const stretch = Math.min(3, Math.sqrt(1 + g * g)), sk = Math.sqrt(stretch);
+    const s2 = sc.clone(), thin = sc.x <= sc.y && sc.x <= sc.z ? "x" : sc.y <= sc.z ? "y" : "z";
+    for (const a of ["x", "y", "z"]) if (a !== thin) s2[a] *= sk;
+    idx.push(i); w1.push(arr[i * 4 + 1]); w2.push(arr[i * 4 + 2]); w3.push(arr[i * 4 + 3]);
+    writeSplat(arr, i, enc, Wi, cw.clone().addScaledVector(n, d), qL, s2);
+    // still a gap up the side (a tall or sharp bulge)? fill it with copies, turned to face out like the side
+    if (H > 0) {
+      const gs = Math.max(sc.x, sc.y, sc.z) * k * 1.5 + 1e-4;
+      const din = prof(r - gs / 2), dout = prof(r + gs / 2), gap = Math.abs(din - dout);
+      if (gap > gs * 1.2 && r > 1e-6) {
+        const cnt = Math.min(24, Math.ceil(gap / gs));
+        const side = n.clone().addScaledVector(rh, gap / gs).normalize();          // facing out and up, like the wall
+        const qWorld = new THREE.Quaternion().setFromUnitVectors(n, side).multiply(Qw).multiply(quat);
+        for (let j = 1; j < cnt; j++) {
+          const pw = cw.clone().addScaledVector(n, dout + (din - dout) * j / cnt);
+          fill.push(pw.x, pw.y, pw.z, sc.x * k, sc.y * k, sc.z * k, qWorld.x, qWorld.y, qWorld.z, qWorld.w, col.r, col.g, col.b, op);
+        }
+      }
+    }
+  });
+  if (!idx.length) { updateHud("· nothing to move there"); return; }
+  bulge.strokes.push({ idx: Int32Array.from(idx), w1: Uint32Array.from(w1), w2: Uint32Array.from(w2), w3: Uint32Array.from(w3), fill: Float32Array.from(fill) });
+  afterBulge();
+  const secs = ((performance.now() - t0) / 1000).toFixed(2);
+  updateHud(`· ${dent ? "dent" : "bulge"}: ${idx.length.toLocaleString()} splats moved and turned${fill.length ? `, ${(fill.length / 14).toLocaleString()} added up the sides` : ""} (${secs} s)`);
+}
+function afterBulge() {
+  splat.packedSplats.needsUpdate = true; splat.updateVersion?.(); sshadow?.invalidate();
+  if (bulgeMesh) { scene.remove(bulgeMesh); bulgeMesh.dispose?.(); bulgeMesh = null; }
+  const total = bulge.strokes.reduce((a, s) => a + s.fill.length / 14, 0);
+  if (!total) return;
+  const pk = new PackedSplats(), v = new THREE.Vector3(), sc = new THREE.Vector3(), qq = new THREE.Quaternion(), c = new THREE.Color();
+  for (const st of bulge.strokes) for (let i = 0; i < st.fill.length; i += 14) {
+    const a = st.fill; v.set(a[i], a[i + 1], a[i + 2]); sc.set(a[i + 3], a[i + 4], a[i + 5]); qq.set(a[i + 6], a[i + 7], a[i + 8], a[i + 9]);
+    c.setRGB(a[i + 10], a[i + 11], a[i + 12]); pk.pushSplat(v, sc, qq, a[i + 13], c);
+  }
+  bulgeMesh = new SplatMesh({ packedSplats: pk, editable: false, raycastable: false });
+  scene.add(bulgeMesh);
+}
+function bulgeUndo() {
+  const st = bulge.strokes.pop(); if (!st) { updateHud("· nothing to undo"); return; }
+  const arr = splat.packedSplats.packedArray;
+  for (let j = st.idx.length - 1; j >= 0; j--) { const i = st.idx[j]; arr[i * 4 + 1] = st.w1[j]; arr[i * 4 + 2] = st.w2[j]; if (st.w3) arr[i * 4 + 3] = st.w3[j]; }
+  afterBulge(); updateHud("· undone");
+}
+// Flatten: fit a plane to the surface in a ring just outside the circle (the ground round the bump), then pull the
+// splats inside the circle onto it: all the way at full strength, part way below, eased out at the edge as set by
+// "Edge". Shares the bulge's undo.
+function flattenClick() {
+  if (!splat?.packedSplats?.packedArray) return;
+  const t0 = performance.now();
+  readBulge();
+  const p = pickSplat(); if (!p) { updateHud("· click on the scan"); return; }
+  const R = bulge.r, ps = splat.packedSplats, arr = ps.packedArray, W = splat.matrixWorld, Wi = W.clone().invert();
+  const cw = new THREE.Vector3(), near = [], ring = [];
+  ps.forEachSplat((i, c, sc, quat, op) => {
+    if (op < 0.02) return;
+    cw.copy(c).applyMatrix4(W); const d = cw.distanceTo(p);
+    if (d < R * 1.7) { near.push({ i, c: cw.clone() }); if (d > R * 1.05) ring.push(cw.clone()); }
+  });
+  if (ring.length < 20) { updateHud("· not enough surface round the circle to level to: try a bigger radius"); return; }
+  // plane through the ring (least squares), facing the camera
+  const o = ring.reduce((a, b) => a.add(b), new THREE.Vector3()).divideScalar(ring.length);
+  const C = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+  for (const v of ring) { const d = [v.x - o.x, v.y - o.y, v.z - o.z]; for (let a = 0; a < 3; a++) for (let b = 0; b < 3; b++) C[a][b] += d[a] * d[b]; }
+  const { vals, V } = eigSym3(C), j0 = [0, 1, 2].sort((a, b) => vals[a] - vals[b])[0];
+  const n = new THREE.Vector3(V[0][j0], V[1][j0], V[2][j0]).normalize();
+  if (n.dot(camera.position.clone().sub(o)) < 0) n.negate();
+  bulge.n.copy(n);
+  const idx = [], w1 = [], w2 = [], q = new THREE.Vector3();
+  const pc = p.clone().addScaledVector(n, -p.clone().sub(o).dot(n));   // the click, on the plane
+  for (const e of near) {
+    const off = e.c.clone().sub(o).dot(n);                 // height above (or below) the plane
+    if (Math.abs(off) > R) continue;
+    const rv = e.c.clone().sub(pc); const r = rv.addScaledVector(n, -rv.dot(n)).length();
+    if (r >= R) continue;
+    const d = -off * bulge.k * bulgeProfile(r / R); if (Math.abs(d) < 1e-5) continue;
+    const i = e.i; idx.push(i); w1.push(arr[i * 4 + 1]); w2.push(arr[i * 4 + 2]);
+    q.copy(e.c).addScaledVector(n, d).applyMatrix4(Wi);
+    const hx = THREE.DataUtils.toHalfFloat(q.x), hy = THREE.DataUtils.toHalfFloat(q.y), hz = THREE.DataUtils.toHalfFloat(q.z);
+    arr[i * 4 + 1] = (hx | (hy << 16)) >>> 0;
+    arr[i * 4 + 2] = ((arr[i * 4 + 2] & 0xffff0000) | hz) >>> 0;
+  }
+  if (!idx.length) { updateHud("· already flat there"); return; }
+  bulge.strokes.push({ idx: Int32Array.from(idx), w1: Uint32Array.from(w1), w2: Uint32Array.from(w2), fill: new Float32Array(0) });
+  afterBulge(); updateHud(`· flattened: ${idx.length.toLocaleString()} splats levelled (${((performance.now() - t0) / 1000).toFixed(2)} s)`);
+}
+
+
+function rectFrom(A, B, P, h) {
+  const u = B.clone().sub(A).setY(0); const w = u.length(); u.normalize();
+  const n = new THREE.Vector3(-u.z, 0, u.x);
+  let d = P.clone().sub(A).dot(n);
+  const ws = snapV(w), ds = snapV(Math.abs(d)) || 0.1; if (d < 0) n.negate();
+  const c = A.clone().addScaledVector(u, ws / 2).addScaledVector(n, ds / 2);
+  return { id: -1, cx: c.x, cz: c.z, rot: Math.atan2(-u.z, u.x), w: Math.max(0.1, ws), d: ds, h, base: level,
+    roof: "flat", pitch: 40, ridge: "w" };
+}
+let wallC = null;
+const drawKind = () => (mode === "remove" ? "remove" : "mass");
+// A remove box drawn on the ground goes 3 cm below it, so nothing of what's removed is left at its foot; the heal then
+// covers the footprint and fades out over the ground round it.
+function finishMass(m) {
+  if (!m.tilt) delete m.tilt;
+  if (m.kind === "remove" && !m.tilt && Math.abs(m.base - groundY) < 0.05) { m.base = groundY - 0.03; m.h += 0.03; }
+  if (m.kind === "remove" && m.heal === undefined) m.heal = true;
+  return m;
+}
+function drawClick(forced) {
+  hideRubber();
+  if (work.kind === "v") {
+    const p = drawPts.length < 2 ? (forced || pickDraw()) : null;
+    if (drawPts.length === 0) { if (!p) return; drawPts.push(p); marker(retilt(p)); }
+    else if (drawPts.length === 1) {
+      if (!p) return; drawPts.push(p);
+      const r = wallRect(drawPts[0], p, 0); wallC = new THREE.Vector3(r.cx, r.base + r.h / 2, r.cz);
+      preview = { ...wallRect(drawPts[0], p, 0.1), kind: drawKind(), tilt: tiltOf() };
+    } else {
+      pushHistory();
+      const m = finishMass({ ...preview, id: nextId++ });
+      masses.push(m); preview = null; drawPts = []; clearMarkers(); select(m.id);
+    }
+    updateHud(); return;
+  }
+  if (drawPts.length < 2) {
+    let p = forced || pickDraw(); if (!p) return;
+    if (drawPts.length === 1 && !forced && rectInf) p = drawPts[0].clone().addScaledVector(rectInf.dir, snapV(rectInf.len));
+    if (drawPts.length === 1 && p.distanceTo(drawPts[0]) < 0.02) return;
+    drawPts.push(p); marker(retilt(p));
+  } else if (drawPts.length === 2) {
+    const p = forced || pickDraw(); if (!p) return;
+    drawPts.push(p); preview = { ...(forced ? rectExact(drawPts[0], drawPts[1], p) : rectFrom(drawPts[0], drawPts[1], p, 0.1)), kind: drawKind(), tilt: tiltOf() };
+  } else {
+    pushHistory();
+    const m = finishMass({ ...preview, id: nextId++ });
+    masses.push(m); preview = null; drawPts = []; clearMarkers(); select(m.id);
+  }
+  updateHud();
+}
+$("bWorkGround").onclick = () => { setLevel(groundY); surfPatch.visible = false; setMode(mode === "remove" ? "remove" : "draw"); };
+$("bCal").onclick = () => {
+  if (!splat || measurePts.length !== 2) return;
+  const f = +$("calTrue").value / measurePts[0].distanceTo(measurePts[1]);
+  if (!(f > 0) || !isFinite(f)) return;
+  const p1 = measurePts[0];
+  splat.scale.multiplyScalar(f);
+  splat.position.sub(p1).multiplyScalar(f).add(p1);
+  wiz.scale = (wiz.scale || 1) * f;
+  setMode("select"); updateHud(`· scan scaled by ${f.toFixed(4)}`); wizAfter("scale");
+};
+
+addEventListener("keydown", (e) => {
+  keys.ctrl = e.ctrlKey || e.metaKey; keys.shift = e.shiftKey;
+  // typing in a text or number box, or choosing from a list, isn't a shortcut; ticking a box shouldn't block them
+  if (e.target.matches("input[type=number],input[type=text],textarea,select")) return;
+  // typed sizes while drawing (millimetres), SketchUp style
+  if (drawingNow()) {
+    if (/^[0-9.,]$/.test(e.key)) { vcb += e.key; updateHud(); e.preventDefault(); return; }
+    if (e.key === "Backspace" && vcb) { vcb = vcb.slice(0, -1); updateHud(); e.preventDefault(); return; }
+    if (e.key === "Enter") { e.preventDefault(); applyTyped(); return; }
+    if (e.key === "Shift" && !lockDir) { const inf = poly?.inf || rectInf; if (inf) lockDir = { dir: inf.dir.clone(), kind: inf.kind }; }
+  }
+  if ((mode === "bulge" || mode === "flatten") && (e.key === "[" || e.key === "]")) { setBulgeR(bulge.r * (e.key === "[" ? 0.8 : 1.25)); return; }
+  if ((mode === "bulge" || mode === "flatten") && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); bulgeUndo(); return; }
+  const k = e.key.toLowerCase();
+  if (keys.ctrl && k === "z") { e.preventDefault(); if (mode === "clone" && paint.strokes.length) { paint.strokes.pop(); rebuildPaint(); } else undo(); }
+  else if (mode === "clone" && (k === "[" || k === "]")) cloneSize(k === "[" ? 0.8 : 1.25);
+  else if (k === "escape") { if (document.body.classList.contains("clean")) toggleClean(); else setMode(mode); }
+  else if (k === "h") toggleClean();
+  else if (k === "d") setMode("draw");
+  else if (k === "r") setMode("remove");
+  else if (k === "m") setMode("measure");
+  else if (k === "c" && !keys.ctrl) setMode("clone");
+  else if (k === "g") $("bWorkGround").click();
+  else if (k === "s") setMode("surface");
+  else if (k === "l") setMode("line");
+  else if (k === "b") setMode("bulge");
+  else if (k === "f") setMode("flatten");
+  else if (e.key === "Tab") { e.preventDefault(); setDock(document.body.dataset.dock === "scan" ? "model" : "scan"); }
+  else if (k === "v") setMode("select");
+  else if (k === "delete" || k === "backspace") deleteSelected();
+  else if ((k === "q" || k === "e") && byId(selected)) {
+    pushHistory(); byId(selected).rot += THREE.MathUtils.degToRad(k === "q" ? 5 : -5); rebuild();
+  }
+});
+addEventListener("keyup", (e) => { keys.ctrl = e.ctrlKey || e.metaKey; keys.shift = e.shiftKey; if (e.key === "Shift") lockDir = null; });
+
+// ---------- Views and prompt ----------
+$("fov").onchange = (e) => { camera.fov = +e.target.value; camera.updateProjectionMatrix(); };
+function shot(name, showMass) {
+  const vis = [massGroup.visible, grid.visible, markers.visible], op = matMass.opacity;
+  const gv = guides.visible, rv = removeGroup.visible; guides.visible = false; removeGroup.visible = false;
+  massGroup.visible = showMass; grid.visible = false; markers.visible = false;
+  const sel = selected; if (sel != null) { selected = null; rebuild(); }   // no orange outline in the picture
+  setOpacity(1);
+  renderer.render(scene, camera);
+  const url = renderer.domElement.toDataURL("image/png");
+  [massGroup.visible, grid.visible, markers.visible] = vis; setOpacity(op); guides.visible = gv; removeGroup.visible = rv;
+  if (sel != null) { selected = sel; rebuild(); }
+  const a = document.createElement("a"); a.href = url; a.download = name; a.click();
+}
+const stem = () => (splatName.replace(/\.[^.]+$/, "") || "site") + "-" + new Date().toTimeString().slice(0, 8).replace(/:/g, "");
+$("bPair").onclick = $("bPair2").onclick = () => {
+  const s = stem();
+  shot(s + "-1-context.png", false);
+  setTimeout(() => shot(s + "-2-massing.png", true), 150);
+};
+$("bShot").onclick = () => shot(stem() + "-view.png", true);
+function updatePrompt() {
+  $("prompt").value =
+`Image 1 is a view of an existing site. Image 2 is the identical view with a proposed building shown as a massing model${masses.some((m) => m.mat && m.mat !== "white") ? " with its intended materials" : " in plain white"}.
+
+Produce a photorealistic version of Image 1 with the proposal built exactly where the white massing is: the same footprint, height, roof form and position, seen from the same camera. Do not change its size or proportions.
+
+Proposal materials: ${(() => { const used = [...new Set(masses.filter((m) => m.kind !== "remove").flatMap((m) => [m.mat, m.roofMat]).filter((k) => k && k !== "white").map((k) => MATS[k].name.toLowerCase()))]; return used.length ? used.join(", ") : $("mats").value; })()}.
+
+Keep everything else in Image 1 unchanged: the existing buildings, trees, ground and sky.${masses.some((m) => m.kind === "remove") ? " Gaps where parts of the scene have been cleared are demolished: fill them naturally with ground and background, not with the old structure." : ""} Natural overcast daylight, eye-level architectural photograph, no people.
+
+(If you also have a site photo from the same spot, attach it as Image 3 and ask for the result to match its lighting and detail.)`;
+}
+$("mats").oninput = updatePrompt; updatePrompt();
+$("bCopy").onclick = () => navigator.clipboard.writeText($("prompt").value);
+
+// ---------- Project ----------
+let pendingSplatState = null;
+function splatState() {
+  return splat ? { name: splatName, position: splat.position.toArray(), quaternion: splat.quaternion.toArray(), scale: splat.scale.x } : null;
+}
+function applySplatState(s) {
+  splat.position.fromArray(s.position); splat.quaternion.fromArray(s.quaternion); splat.scale.setScalar(s.scale);
+}
+$("bSave").onclick = () => {
+  const data = { app: "MassSplat", version: 1, level, groundY, splat: splatState(), masses, nextId, paint: paint.strokes,
+    camera: { position: camera.position.toArray(), target: controls.target.toArray(), fov: camera.fov } };
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 1)], { type: "application/json" }));
+  a.download = (splatName.replace(/\.[^.]+$/, "") || "site") + "-masssplat.json"; a.click();
+};
+$("bOpen").onclick = () => $("projFile").click();
+$("projFile").onchange = (e) => e.target.files[0] && openProject(e.target.files[0]);
+async function openProject(file) {
+  const d = JSON.parse(await file.text());
+  paint.strokes = d.paint || []; rebuildPaint();
+  masses = d.masses || []; nextId = d.nextId || masses.length + 1; groundY = d.groundY ?? d.level ?? 0; setLevel(d.level || 0);
+  if (d.camera) {
+    camera.position.fromArray(d.camera.position); controls.target.fromArray(d.camera.target);
+    camera.fov = d.camera.fov; $("fov").value = d.camera.fov; camera.updateProjectionMatrix();
+  }
+  if (d.splat) {
+    if (splat && splatName === d.splat.name) applySplatState(d.splat);
+    else { pendingSplatState = d.splat; $("splatInfo").textContent = `Now load ${d.splat.name} to place it as saved.`; }
+  }
+  history.length = 0; select(null); updatePrompt();
+}
+$("bGlb").onclick = () => {
+  new GLTFExporter().parse(massGroup, (glb) => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([glb], { type: "model/gltf-binary" }));
+    a.download = "massing.glb"; a.click();
+  }, (err) => alert("Export failed: " + err), { binary: true, onlyVisible: true });
+};
+
+// handle for scripting and tests in the browser console
+// ---------- Sun, ground shadow layer, site reflections ----------
+const shadowCatcher = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.ShadowMaterial({ opacity: 0.38, depthWrite: false }));
+shadowCatcher.receiveShadow = true; shadowCatcher.renderOrder = 10; scene.add(shadowCatcher);   // drawn after the splats so they don't cover it
+function placeSun() {
+  const az = THREE.MathUtils.degToRad(+$("sunAz").value), el = THREE.MathUtils.degToRad(+$("sunEl").value);
+  const t = controls.target, R = Math.max(20, camera.position.distanceTo(t) * 3);
+  // bearing measured from the scan's -z axis, clockwise seen from above
+  sun.position.set(t.x + Math.sin(az) * Math.cos(el) * R, t.y + Math.sin(el) * R, t.z - Math.cos(az) * Math.cos(el) * R);
+  sun.target.position.copy(t); sun.target.updateMatrixWorld();
+  const span = Math.max(4, camera.position.distanceTo(t) * 1.5), c = sun.shadow.camera;
+  c.left = c.bottom = -span; c.right = c.top = span; c.near = 0.1; c.far = R * 2.5; c.updateProjectionMatrix();
+  // the tick-box switches the sun's shadows; "Scan casts shadows" decides whether the scan itself throws shadows
+  const on = $("sunShadows").checked;
+  sun.castShadow = on;
+  sun.shadow.intensity = +$("shStrength").value;   // (the overcast scans we test with have soft daylight: 60% sits better than black)
+  shadowCatcher.visible = false;   // (shadows now land on the scan itself)
+  if (splat && sshadow && splat.castShadow !== $("scanShadows").checked) { splat.castShadow = $("scanShadows").checked; }
+  shadowCatcher.position.set(t.x, groundY + 0.003, t.z); shadowCatcher.scale.setScalar(span * 2.5);
+}
+// reflections of the real site: a 360° capture of the scan from the orbit centre, used by the metals and glass
+$("bEnv").onclick = () => {
+  // high resolution: a flat mirror face magnifies a small patch of the capture, so a coarse one shows as blobs
+  const rt = new THREE.WebGLCubeRenderTarget(1024), cam = new THREE.CubeCamera(0.05, 2000, rt);
+  cam.position.copy(controls.target).add(new THREE.Vector3(0, 1.2, 0));
+  const hide = [massGroup, removeGroup, grid, guides, markers, shadowCatcher], was = hide.map((o) => o.visible);
+  hide.forEach((o) => (o.visible = false));
+  // where the scan has no sky (straight up, gaps), reflect a pale overcast sky rather than black
+  // (a dome 40 m out: nearer than the capture's own far backdrop, which is often dark, but beyond the site itself)
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(40, 32, 16), new THREE.MeshBasicMaterial({ color: 0xd9e0e6, side: THREE.BackSide }));
+  dome.position.copy(cam.position); scene.add(dome);
+  cam.update(renderer, scene);
+  scene.remove(dome); dome.geometry.dispose(); dome.material.dispose();
+  hide.forEach((o, i) => (o.visible = was[i]));
+  scene.environment = pmrem.fromCubemap(rt.texture).texture; scene.environmentIntensity = 0.4;
+  updateHud("· reflections now show the site from the orbit centre");
+};
+
+// ---------- Clone brush ----------
+// Like Photoshop's clone stamp, on the picked surface: set a source, then paint; each dab copies what the source
+// area looks like on screen (at the same offset) onto new splats laid flat on the surface.
+const paint = { strokes: [], src: null, offset: null, r: 0.15, stroke: null, last: null, seen: null, t: 0 };
+let paintMesh = null;
+const brushRing = new THREE.Mesh(new THREE.RingGeometry(0.92, 1, 48),
+  new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthTest: false }));
+brushRing.renderOrder = 999; brushRing.visible = false; guides.add(brushRing);
+const srcMark = new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints([
+  new THREE.Vector3(-1, 0, 0), new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, -1, 0), new THREE.Vector3(0, 1, 0)]),
+  new THREE.LineBasicMaterial({ color: 0xf08a24, depthTest: false }));
+srcMark.renderOrder = 999; srcMark.visible = false; guides.add(srcMark);
+function workPlane() {
+  const n = work.kind === "v" ? retiltDir(work.n).clone() : work.tilt ? retiltDir(UP).clone() : UP.clone();
+  const o = work.kind === "v" ? work.o : work.tilt ? work.tilt.pv : new THREE.Vector3(0, level, 0);
+  return { n, o };
+}
+function pickPaint() {
+  const { n, o } = workPlane(), p = new THREE.Vector3();
+  return ray.ray.intersectPlane(new THREE.Plane().setFromNormalAndCoplanarPoint(n, o), p) ? p : null;
+}
+function placeOnPlane(obj, p, size) {
+  const { n } = workPlane();
+  obj.position.copy(p).addScaledVector(n, 0.004);
+  obj.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), n);
+  obj.scale.setScalar(size);
+}
+function rebuildPaint() {
+  if (paintMesh) { scene.remove(paintMesh); paintMesh.dispose?.(); paintMesh = null; }
+  const pk = new PackedSplats(), c = new THREE.Color(), v = new THREE.Vector3(), q = new THREE.Quaternion(), sc = new THREE.Vector3();
+  let n = 0;
+  for (const st of paint.stroke ? [...paint.strokes, paint.stroke] : paint.strokes) {
+    q.fromArray(st.q); sc.set(st.s, st.s, st.s * 0.1);
+    const a = st.d;
+    for (let i = 0; i < a.length; i += 7) { v.set(a[i], a[i + 1], a[i + 2]); c.setRGB(a[i + 3], a[i + 4], a[i + 5]); pk.pushSplat(v, sc, q, a[i + 6], c); n++; }
+  }
+  if (!n) return;
+  paintMesh = new SplatMesh({ packedSplats: pk, editable: false, raycastable: false });
+  scene.add(paintMesh);
+}
+function dab(p) {
+  const { n } = workPlane(), st = paint.stroke, r = paint.r, step = Math.max(r / 9, 0.004);
+  const u = new THREE.Vector3(Math.abs(n.y) < 0.9 ? 0 : 1, Math.abs(n.y) < 0.9 ? 1 : 0, 0).cross(n).normalize();
+  const w = new THREE.Vector3().crossVectors(n, u);
+  const count = Math.round(Math.PI * r * r / (step * step));
+  for (let i = 0; i < count; i++) {
+    const a = Math.random() * Math.PI * 2, d = Math.sqrt(Math.random()) * r;
+    const t = p.clone().addScaledVector(u, Math.cos(a) * d).addScaledVector(w, Math.sin(a) * d);
+    const col = paint.seen(t.clone().add(paint.offset)); if (!col) continue;
+    t.addScaledVector(n, 0.015);   // just clear of the scan's own splats, which sit a centimetre or two thick
+    st.d.push(+t.x.toFixed(4), +t.y.toFixed(4), +t.z.toFixed(4), +col.r.toFixed(3), +col.g.toFixed(3), +col.b.toFixed(3), +(0.97 * (1 - (d / r) ** 4)).toFixed(2));
+  }
+}
+function cloneDown(e) {
+  const p = pickPaint(); if (!p) return;
+  if (e.altKey || !paint.src) {
+    paint.src = p.clone(); paint.offset = null;
+    placeOnPlane(srcMark, p, paint.r * 0.4); srcMark.visible = true;
+    updateHud(); return;
+  }
+  if (!paint.offset) paint.offset = paint.src.clone().sub(p);      // aligned: the offset holds until a new source is set
+  controls.enabled = false; el.setPointerCapture(e.pointerId);
+  paint.seen = screenSampler();
+  const { n } = workPlane();
+  paint.stroke = { q: new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), n).toArray(), s: +(Math.max(paint.r / 9, 0.004) * 1.3).toFixed(4), d: [] };
+  paint.last = p; dab(p); rebuildPaint();
+}
+function cloneMove() {
+  const p = pickPaint(); if (!p) { brushRing.visible = false; return; }
+  placeOnPlane(brushRing, p, paint.r); brushRing.visible = true;
+  if (paint.offset) { placeOnPlane(srcMark, p.clone().add(paint.offset), paint.r * 0.4); srcMark.visible = true; }
+  if (paint.stroke && p.distanceTo(paint.last) > paint.r * 0.3) {
+    dab(p); paint.last = p;
+    const now = performance.now(); if (now - paint.t > 120) { paint.t = now; rebuildPaint(); }
+  }
+}
+function cloneUp(e) {
+  if (!paint.stroke) return false;
+  if (paint.stroke.d.length) paint.strokes.push(paint.stroke);
+  paint.stroke = null; rebuildPaint(); controls.enabled = true; el.releasePointerCapture(e.pointerId);
+  updateHud(); return true;
+}
+function cloneSize(f) { paint.r = THREE.MathUtils.clamp(paint.r * f, 0.01, 3); brushRing.scale.setScalar(paint.r); updateHud(); }
+
+// ---------- Square up or follow the surface ----------
+// Near level ground or a near-plumb wall: build level/plumb (the usual), or follow the surface as it was scanned.
+const askPrefs = (() => { try { return JSON.parse(localStorage.getItem("masssplat-ask") || "{}"); } catch (e) { return {}; } })();
+function askSquareOrFollow(f) {
+  const off = f.kind === "h" ? f.tilt : 90 - f.tilt;
+  if (off < (f.kind === "h" ? 0.5 : 0.3)) return applySurface(f, "square");      // already level / plumb
+  if (askPrefs[f.kind]) return applySurface(f, askPrefs[f.kind]);
+  const h = f.kind === "h";
+  $("askTitle").textContent = h ? `Ground slopes ${off.toFixed(1)}°` : `Wall leans ${off.toFixed(1)}°`;
+  $("askSquare").textContent = h ? "Build level" : "Square it up";
+  $("askFollow").textContent = h ? "Follow the slope" : "Follow the lean";
+  $("askNote").textContent = h ? "Level: walls go straight up from this point. Follow: the mass tilts with the ground."
+                               : "Square: drawn on a plumb face here. Follow: the mass leans with the wall.";
+  $("askRemember").checked = false;
+  $("ask").classList.remove("hidden");
+  const done = (choice) => {
+    $("ask").classList.add("hidden");
+    if ($("askRemember").checked) { askPrefs[f.kind] = choice; try { localStorage.setItem("masssplat-ask", JSON.stringify(askPrefs)); } catch (e) {} }
+    applySurface(f, choice);
+  };
+  $("askSquare").onclick = () => done("square");
+  $("askFollow").onclick = () => done("follow");
+}
+function applySurface(f, choice) {
+  const follow = choice === "follow";
+  if (f.kind === "h") {
+    setLevel(f.o.y);
+    if (!wiz.ground) groundY = f.o.y;   // ground not set in the wizard: the first level surface picked stands in for it
+    if (follow) {
+      const nr = f.raw.clone(); if (nr.y < 0) nr.negate();
+      const q = new THREE.Quaternion().setFromUnitVectors(UP, nr);
+      work = { kind: "h", tilt: { q, qi: q.clone().invert(), pv: f.o.clone() } };
+      $("surfInfo").textContent = `Plane: following a ${f.tilt.toFixed(1)}° slope`;
+    }
+    setMode("draw");
+    updateHud(follow ? "· following the slope" : `· level at ${f.o.y.toFixed(2)} m`);
+  } else {
+    work = { kind: "v", o: f.o.clone(), n: f.n.clone(), u: new THREE.Vector3().crossVectors(UP, f.n).normalize() };
+    if (follow) {
+      const nr = f.raw.clone(); if (nr.dot(f.n) < 0) nr.negate();
+      const q = new THREE.Quaternion().setFromUnitVectors(f.n, nr);
+      work.tilt = { q, qi: q.clone().invert(), pv: f.o.clone() };
+    }
+    $("surfInfo").textContent = follow ? `Plane: wall, following its ${(90 - f.tilt).toFixed(1)}° lean` : `Plane: wall (${f.tilt.toFixed(1)}° → 90°)`;
+    setMode("draw");
+    updateHud(follow ? "· following the wall's lean" : "· upright surface, squared to 90°");
+  }
+}
+$("askReset").onclick = () => { for (const k in askPrefs) delete askPrefs[k]; try { localStorage.removeItem("masssplat-ask"); } catch (e) {} $("askReset").textContent = "Done"; };
+
+// ---------- Interface: popovers, hide all, import wizard ----------
+for (const b of document.querySelectorAll("[data-pop]")) b.onclick = () => {
+  const id = b.dataset.pop, p = $(id), open = p.classList.contains("hidden");
+  document.querySelectorAll(".pop").forEach((x) => x.classList.add("hidden"));
+  document.querySelectorAll("[data-pop]").forEach((x) => x.classList.remove("on"));
+  if (open) {
+    if (id === "popRender") updatePrompt();
+    p.classList.remove("hidden"); b.classList.add("on");
+    const r = b.getBoundingClientRect();
+    p.style.left = Math.max(8, Math.min(innerWidth - p.offsetWidth - 8, r.left + r.width / 2 - p.offsetWidth / 2)) + "px";
+  }
+};
+let cleanState = null;
+function toggleClean() {
+  const on = !document.body.classList.contains("clean");
+  document.body.classList.toggle("clean", on);
+  if (on) { cleanState = [grid.visible, guides.visible, markers.visible, removeGroup.visible]; grid.visible = guides.visible = markers.visible = removeGroup.visible = false; }
+  else if (cleanState) [grid.visible, guides.visible, markers.visible, removeGroup.visible] = cleanState;
+}
+$("bHide").onclick = toggleClean;
+
+const wiz = { step: 0, flipped: false, level: false, ground: false, scale: null, open: true };
+const wizModes = { 2: "level3", 3: "ground", 4: "measure" };
+function wizGo(i) {
+  wiz.step = Math.max(0, Math.min(5, i)); wiz.open = true;
+  $("wiz").classList.remove("hidden");
+  document.querySelectorAll("#wiz section").forEach((s) => s.classList.toggle("hidden", +s.dataset.step !== wiz.step));
+  document.querySelectorAll("#wiz .dots i").forEach((d, k) => d.classList.toggle("on", k <= wiz.step));
+  $("wiz").querySelector("[data-wiz=back]").classList.toggle("hidden", wiz.step <= 1);
+  $("wiz").querySelector("[data-wiz=skip]").classList.toggle("hidden", wiz.step === 0 || wiz.step === 5);
+  if (wiz.step === 2) $("wLevelCount").textContent = "0 / 3";
+  setMode(wizModes[wiz.step] || "select");
+  if (wiz.step === 5) {
+    const chip = (ok, t) => `<span class="chip${ok ? " ok" : ""}">${t}</span>`;
+    $("wSummary").innerHTML = chip(true, wiz.flipped ? "Flipped upright" : "Upright") +
+      chip(wiz.level, wiz.level ? "Levelled" : "Not levelled") + chip(wiz.ground, wiz.ground ? "Ground set" : "Ground not set") +
+      chip(!!wiz.scale, wiz.scale ? "Scaled ×" + wiz.scale.toFixed(3) : "Not scaled");
+  }
+}
+function wizClose() { wiz.open = false; $("wiz").classList.add("hidden"); setMode("draw"); }
+function wizAfter(what) {
+  if (what === "level") wiz.level = true;
+  if (what === "ground") wiz.ground = true;
+  if (!wiz.open) return;
+  const at = { level: 2, ground: 3, scale: 4 }[what];
+  if (wiz.step === at) setTimeout(() => wizGo(at + 1), 350);
+}
+document.querySelectorAll("[data-wiz]").forEach((b) => (b.onclick = () => {
+  const a = b.dataset.wiz;
+  if (a === "next" || a === "skip") wizGo(wiz.step + 1);
+  if (a === "back") wizGo(wiz.step - 1);
+}));
+$("wOpen").onclick = () => $("file").click();
+$("wProj").onclick = () => $("projFile").click();
+$("wDone").onclick = wizClose;
+// drag the wizard card out of the way of the part of the scan you need
+{
+  const card = $("wiz"); let d = null;
+  card.addEventListener("pointerdown", (e) => {
+    if (e.target.closest("button,input,select,#dz")) return;
+    d = [e.clientX - card.offsetLeft, e.clientY - card.offsetTop]; card.setPointerCapture(e.pointerId);
+  });
+  card.addEventListener("pointermove", (e) => { if (d) { card.style.left = e.clientX - d[0] + "px"; card.style.top = Math.max(40, e.clientY - d[1]) + "px"; } });
+  card.addEventListener("pointerup", () => (d = null));
+}
+$("bWiz").onclick = () => (wiz.open && !$("wiz").classList.contains("hidden") ? wizClose() : wizGo(splat ? 1 : 0));
+
+// handle for scripting and tests in the browser console
+window.MassSplat = { THREE, camera, controls, scene, fitSurface, get splat() { return splat; }, get masses() { return masses; }, get groundY() { return groundY; }, get poly() { return poly; }, writeSplat: (...a) => writeSplat(...a), get vcb() { return vcb; }, get level() { return level; }, get work() { return work; }, get wizStep() { return wiz.step; }, healNotes, paint, sampler: () => screenSampler(),
+  addMass(m) { pushHistory(); const n = { roof: "flat", pitch: 40, ridge: "w", kind: "mass", ...m, id: nextId++ }; masses.push(n); rebuild(); return n.id; },
+  setMat(id, mat) { const m = byId(id); if (m) { m.mat = mat; rebuild(); updatePrompt(); } }, MATS };
+wizGo(0);
+setDock("scan", true);   // starts on the scan tools, with the import wizard
+</script>
+</body>
+</html>

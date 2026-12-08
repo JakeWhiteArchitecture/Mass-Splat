@@ -1,0 +1,29 @@
+# Gaussian splat scans: large, and may be client material
+*.spz
+*.ply
+*.splat
+*.ksplat
+
+# Test frames and videos (Playwright screenshots and recordings)
+frames/
+test-frames/
+test-results/
+playwright-report/
+*.mp4
+*.webm
+*.mov
+*.gif
+
+# View pairs and images saved from the app
+*-1-context.png
+*-2-massing.png
+*-view.png
+
+# Node (only used for test scripts)
+node_modules/
+
+# OS and editor clutter
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
