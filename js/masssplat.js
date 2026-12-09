@@ -18,7 +18,12 @@ const view = $("view"), hud = $("hud");
 const UP = new THREE.Vector3(0, 1, 0);
 
 // ---------- Scene ----------
-const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+// WebGL's own anti-aliasing is off unless asked for in Settings: Spark's advice is that it does nothing for splats and
+// slows them a good deal. Saved pictures have their edges smoothed another way (see shot).
+let smooth = false; try { smooth = localStorage.getItem("masssplat.smooth") === "1"; } catch (e) { /* no storage */ }
+const renderer = new THREE.WebGLRenderer({ antialias: smooth });
+const gpuName = (() => { try { const gl = renderer.getContext(), x = gl.getExtension("WEBGL_debug_renderer_info"); return String(x ? gl.getParameter(x.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)); } catch (e) { return "unknown"; } })();
+if (/swiftshader|llvmpipe|software|basic render/i.test(gpuName)) $("gpuWarn").classList.remove("hidden");
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 view.appendChild(renderer.domElement);
 const scene = new THREE.Scene();
@@ -41,8 +46,18 @@ sun.position.set(30, 50, 20);
 renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.02;
 sun.shadow.intensity = 0.6; sun.shadow.radius = 3; sun.shadow.bias = -0.002;   // a larger bias: splats are fuzzy, and a small one speckles
-let sshadow = null;
+let sshadow = null, shadowsLive = false, shadowsStale = true;
 const shadowRegs = new Set();
+// Re-light the scan for shadows, but only while something casts one (a mass, or the scan itself if that is ticked).
+// Each time spark-shadow redraws its shadows Spark has to go through every splat of the scan again, so with nothing
+// to cast a shadow the scan is switched to "no shadows" once and then left alone.
+function updateShadows() {
+  if (!sshadow) return;
+  const casts = sun.castShadow && (masses.some((m) => m.kind !== "remove") || $("scanShadows").checked);
+  if (splat) splat.receiveShadow = casts;
+  if (casts || shadowsLive || shadowsStale) sshadow.update();
+  shadowsLive = casts; shadowsStale = false;
+}
 // keep spark-shadow's list in step with what's in the scene: every mass face casts and receives; the heal and clone
 // patches only receive (they lie flat on the ground)
 function syncShadows() {
@@ -54,10 +69,10 @@ function syncShadows() {
     want.add(o);
   });
   for (const pm of [healMesh, paintMesh]) if (pm && pm.parent) { pm.castShadow = false; pm.receiveShadow = true; want.add(pm); }
-  for (const o of shadowRegs) if (!want.has(o)) { sshadow.remove(o); shadowRegs.delete(o); }
+  for (const o of shadowRegs) if (!want.has(o)) { sshadow.remove(o); shadowRegs.delete(o); shadowsStale = true; }
   for (const o of want) if (!shadowRegs.has(o)) {
     if (o.isMesh && !o.isSplatMesh && o.castShadow === undefined) o.castShadow = true;
-    try { sshadow.add(o); shadowRegs.add(o); } catch (e) { o.userData.noShadow = true; }
+    try { sshadow.add(o); shadowRegs.add(o); shadowsStale = true; } catch (e) { o.userData.noShadow = true; }
   }
   // spark-shadow also lays a shadow film over each mass; three.js already shades the masses properly, so the film
   // is kept but drawn invisibly
@@ -92,7 +107,7 @@ renderer.setAnimationLoop(frame);   // see "Speed" below
 let splat = null, splatName = "";
 async function loadSplat(file) {
   if (splat) { sshadow?.remove(splat); scene.remove(splat); splat.dispose?.(); splat = null; cutSaved.clear(); }
-  clearTimeout(lod.timer); lod.job++; lod.state = "none"; lod.wanted = false; speed.q = 1;
+  clearTimeout(lod.timer); lod.job++; lod.state = "none"; lod.wanted = false; speed.q = 1; speed.rest = speed.moveMs = 0;
   $("splatInfo").textContent = "Loading " + file.name + "…";
   const bytes = new Uint8Array(await file.arrayBuffer());
   splatName = file.name;
@@ -107,6 +122,7 @@ async function loadSplat(file) {
   } catch (e) { console.warn("spark-shadow unavailable", e); sshadow = null; }
   $("drop").classList.add("hidden");
   $("splatInfo").textContent = `${file.name} · ${splat.packedSplats?.numSplats?.toLocaleString?.() ?? ""} splats`;
+  if ((splat.packedSplats?.numSplats ?? 0) > 1e6) buildLod();   // a big scan: get the thinned-out copy ready now (see "Speed")
   resetSliders();
   if (pendingSplatState) { applySplatState(pendingSplatState); pendingSplatState = null; wizGo(5); }
   else { frameSplat(); wizGo(1); }
@@ -302,20 +318,28 @@ function wallRect(A, P, depth) {
 // again, and after a second and a half with nothing happening it is only redrawn four times a second, which leaves
 // the computer free for the palettes. The tools always read and write the full scan, never the thinned copy, and
 // pictures are always saved in full. Settings has a tick-box to turn all of this off.
+// On a scan so heavy that even the still view takes over 80 ms to draw (speed.rest), anything done with the mouse or
+// keys counts as movement too, so drawing and hovering stay usable; the full scan comes back when you pause.
 const fullPR = Math.min(devicePixelRatio, 2);
 const speed = { on: true, q: 1, moving: false, lastMove: 0, lastActive: performance.now(), lastDraw: 0, lastFrame: 0,
-  ema: 0, since: 0, pr: fullPR, drag: null, pos: new THREE.Vector3(), quat: new THREE.Quaternion(), fullFrames: 0 };
+  ema: 0, since: 0, pr: fullPR, drag: null, pos: new THREE.Vector3(), quat: new THREE.Quaternion(), fullFrames: 0,
+  lastInput: 0, rest: 0, moveMs: 0, drewFull: false, exporting: false, perfAt: 0 };
 const lod = { state: "none", job: 0, timer: 0, wanted: false };   // none → building → ready (or failed)
 // Spark forgets a scan's level-of-detail tree after 3 s out of use and then takes a moment to set it up again, which
 // would be every time the view starts moving. Five minutes keeps it to hand (and still clears superseded copies).
 spark.lodCleanupTimeoutMs = 300000;
 for (const ev of ["pointerdown", "pointermove", "pointerup", "wheel", "keydown", "keyup", "input", "change", "dragover", "drop"])
-  addEventListener(ev, () => { speed.lastActive = performance.now(); }, { capture: true, passive: true });
+  addEventListener(ev, () => { speed.lastActive = speed.lastInput = performance.now(); }, { capture: true, passive: true });
 // a drag in the view counts as movement once it has gone a few pixels, so plain clicks never soften the picture
 renderer.domElement.addEventListener("pointerdown", (e) => { speed.drag = { x: e.clientX, y: e.clientY, far: false }; }, true);
 addEventListener("pointermove", (e) => { const d = speed.drag; if (d && !d.far && Math.hypot(e.clientX - d.x, e.clientY - d.y) > 4) d.far = true; }, true);
 for (const ev of ["pointerup", "pointercancel"]) addEventListener(ev, () => { speed.drag = null; }, true);
 $("fastMove").onchange = (e) => { speed.on = e.target.checked; };
+$("smoothEdges").checked = smooth;
+$("smoothEdges").onchange = (e) => {
+  try { localStorage.setItem("masssplat.smooth", e.target.checked ? "1" : "0"); } catch (err) { /* no storage */ }
+  $("perf").textContent = "Smooth edges: takes effect the next time the page is opened (save the project first).";
+};
 
 function frame() {
   const now = performance.now(), dt = now - speed.lastFrame; speed.lastFrame = now;
@@ -326,10 +350,13 @@ function frame() {
   const dPos = speed.pos.distanceTo(camera.position), dAng = speed.quat.angleTo(camera.quaternion);
   if (dPos > 0 || dAng > 0) { speed.lastActive = now; speed.pos.copy(camera.position); speed.quat.copy(camera.quaternion); }
   if (dPos > 2e-3 * Math.max(0.5, camera.position.distanceTo(controls.target)) || dAng > 2e-3 || speed.drag?.far) speed.lastMove = now;
-  const moving = speed.on && now - speed.lastMove < 250;
+  // how long the full, still view takes to draw: the time from one full frame to the next
+  if (speed.drewFull && dt < 10000) speed.rest = speed.rest ? speed.rest * 0.7 + dt * 0.3 : dt;
+  const heavy = speed.rest > 80 && now - speed.lastInput < 400;
+  const moving = speed.on && !speed.exporting && (now - speed.lastMove < 250 || heavy);
   if (moving) {
     if (!speed.moving) { speed.ema = 0; speed.since = now; }   // just started: the slow full frame before doesn't count
-    else if (dt < 10000) speed.ema = speed.ema ? speed.ema * 0.7 + dt * 0.3 : dt;   // (longer than that: the tab was hidden)
+    else if (dt < 10000) { speed.ema = speed.ema ? speed.ema * 0.7 + dt * 0.3 : dt; speed.moveMs = speed.moveMs ? speed.moveMs * 0.8 + dt * 0.2 : dt; }   // (longer than that: the tab was hidden)
     if (speed.ema && now - speed.since > 400) {
       if (speed.ema > 45 && speed.q > 0.1) { speed.q = Math.max(0.1, speed.q * Math.min(0.9, Math.max(0.5, 33 / speed.ema))); speed.since = now; speed.ema = 0; }
       else if (speed.ema < 20 && speed.q < 1) { speed.q = Math.min(1, speed.q * 1.15); speed.since = now; speed.ema = 0; }
@@ -347,11 +374,24 @@ function frame() {
     if (thin) spark.lodSplatCount = Math.max(150000, Math.round(n * speed.q));
     if ((splat.enableLod === true) !== thin) { splat.enableLod = thin; if (!thin) splat.raycastIndices = undefined; }
   }
-  if (speed.on && now - speed.lastActive > 1500 && now - speed.lastDraw < 250) return;   // at rest: four frames a second
+  if (now - speed.perfAt > 1000) { speed.perfAt = now; if (!$("popSettings").classList.contains("hidden")) $("perf").textContent = perfText(); }
+  if (speed.on && now - speed.lastActive > 1500 && now - speed.lastDraw < 250) { speed.drewFull = false; return; }   // at rest: four frames a second
   speed.lastDraw = now;
-  placeSun(); syncShadows(); sshadow?.update(); renderer.render(scene, camera);
+  placeSun(); syncShadows(); updateShadows(); renderer.render(scene, camera);
   // how many frames in a row have been drawn in full (full size, the whole scan): saving a picture waits for this
   speed.fullFrames = !moving && pr === fullPR && !splat?.enableLod && fullOnScreen() ? speed.fullFrames + 1 : 0;
+  speed.drewFull = speed.fullFrames > 0;
+}
+// What the drawing is doing, in words: shown at the foot of Settings, for when a scan is slow.
+function perfText() {
+  const n = splat?.packedSplats?.numSplats ?? 0, fps = (ms) => (ms ? `${(1000 / ms).toFixed(ms > 100 ? 1 : 0)} frames a second` : "not measured yet");
+  return [
+    `Still view: ${fps(speed.rest)}`,
+    `Moving: ${fps(speed.moveMs)}, keeping ${Math.round(speed.q * 100)}%`,
+    `Scan: ${n.toLocaleString()} splats, ${(spark.display?.numSplats ?? 0).toLocaleString()} on screen`,
+    `Picture: ${renderer.domElement.width} × ${renderer.domElement.height}${smooth ? ", smoothed" : ""}; thinned copy: ${lod.state}`,
+    `Graphics: ${gpuName}`,
+  ].join("\n");
 }
 // Is the whole scan what Spark has on screen? After the thinned copy is switched off Spark goes on showing it until it
 // has sorted the full scan again, so this counts the splats on screen against the splats the scene holds in full.
@@ -383,9 +423,8 @@ function scanEdited() {
 // Saved pictures are always full detail: full size and every splat. This is true while the view is still being drawn
 // light, or has only just gone back to full. It switches the view back to full, and the caller tries again shortly.
 function settling() {
-  if (speed.fullFrames >= 2) return false;
-  speed.lastMove = 0; speed.drag = null; speed.lastActive = performance.now();
-  return true;
+  speed.exporting = true; speed.lastActive = performance.now();   // (exporting: draw in full whatever the mouse is doing)
+  return speed.fullFrames < 2;
 }
 
 // ---------- Picking ----------
@@ -1893,15 +1932,29 @@ $("fov").onchange = (e) => { camera.fov = +e.target.value; camera.updateProjecti
 function shot(name, showMass, then, tries = 0) {
   // wait for the full-detail picture (but not for ever: after 15 s save what there is)
   if (tries < 150 && settling()) { setTimeout(() => shot(name, showMass, then, tries + 1), 100); return; }
+  speed.exporting = false;
   const vis = [massGroup.visible, grid.visible, markers.visible], op = matMass.opacity;
   const gv = guides.visible, rv = removeGroup.visible; guides.visible = false; removeGroup.visible = false;
   massGroup.visible = showMass; grid.visible = false; markers.visible = false;
   const sel = selected; if (sel != null) { selected = null; rebuild(); }   // no orange outline in the picture
   setOpacity(1);
-  renderer.render(scene, camera);
-  const url = renderer.domElement.toDataURL("image/png");
+  // The picture is drawn at up to twice the size and scaled back down, which smooths the edges of the massing (the
+  // view itself is drawn without anti-aliasing, for speed). It comes out the same size as the view on screen.
+  const cv = renderer.domElement, W = cv.width, H = cv.height;
+  const ss = smooth ? 1 : Math.min(2, Math.sqrt(24e6 / (W * H)), 8192 / Math.max(W, H));
+  let url;
+  if (ss >= 1.25) {
+    const mpr = spark.maxPixelRadius;
+    renderer.setPixelRatio(fullPR * ss); spark.maxPixelRadius = mpr * ss;   // (Spark caps a splat's size in pixels)
+    renderer.render(scene, camera);
+    const k = document.createElement("canvas"); k.width = W; k.height = H;
+    const g = k.getContext("2d"); g.imageSmoothingQuality = "high"; g.drawImage(cv, 0, 0, W, H);
+    url = k.toDataURL("image/png");
+    renderer.setPixelRatio(fullPR); spark.maxPixelRadius = mpr;
+  } else { renderer.render(scene, camera); url = cv.toDataURL("image/png"); }
   [massGroup.visible, grid.visible, markers.visible] = vis; setOpacity(op); guides.visible = gv; removeGroup.visible = rv;
   if (sel != null) { selected = sel; rebuild(); }
+  renderer.render(scene, camera);   // put the ordinary view straight back (the drawing surface was resized)
   const a = document.createElement("a"); a.href = url; a.download = name; a.click();
   then?.();
 }
@@ -1969,13 +2022,19 @@ $("bGlb").onclick = () => {
 // ---------- Sun, ground shadow layer, site reflections ----------
 const shadowCatcher = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.ShadowMaterial({ opacity: 0.38, depthWrite: false }));
 shadowCatcher.receiveShadow = true; shadowCatcher.renderOrder = 10; scene.add(shadowCatcher);   // drawn after the splats so they don't cover it
+const sunAt = new THREE.Vector3();
 function placeSun() {
   const az = THREE.MathUtils.degToRad(+$("sunAz").value), el = THREE.MathUtils.degToRad(+$("sunEl").value);
-  const t = controls.target, R = Math.max(20, camera.position.distanceTo(t) * 3);
+  // The shadow camera is stepped, not slid: it follows the orbit centre on a coarse grid and changes size in steps
+  // of a quarter. Every time it changes, the shadows are redrawn and Spark goes through every splat of the scan
+  // again; sliding it with every frame of a zoom or pan made those slow on a big scan.
+  const dist = Math.max(1e-3, camera.position.distanceTo(controls.target)), dq = Math.pow(1.25, Math.ceil(Math.log(dist) / Math.log(1.25)));
+  const grid4 = dq / 4, ct = controls.target, t = sunAt.set(Math.round(ct.x / grid4) * grid4, Math.round(ct.y / grid4) * grid4, Math.round(ct.z / grid4) * grid4);
+  const R = Math.max(20, dq * 3);
   // bearing measured from the scan's -z axis, clockwise seen from above
   sun.position.set(t.x + Math.sin(az) * Math.cos(el) * R, t.y + Math.sin(el) * R, t.z - Math.cos(az) * Math.cos(el) * R);
   sun.target.position.copy(t); sun.target.updateMatrixWorld();
-  const span = Math.max(4, camera.position.distanceTo(t) * 1.5), c = sun.shadow.camera;
+  const span = Math.max(4, dq * 1.5), c = sun.shadow.camera;
   c.left = c.bottom = -span; c.right = c.top = span; c.near = 0.1; c.far = R * 2.5; c.updateProjectionMatrix();
   // the tick-box switches the sun's shadows; "Scan casts shadows" decides whether the scan itself throws shadows
   const on = $("sunShadows").checked;
@@ -2205,7 +2264,7 @@ $("wDone").onclick = wizClose;
 $("bWiz").onclick = () => (wiz.open && !$("wiz").classList.contains("hidden") ? wizClose() : wizGo(splat ? 1 : 0));
 
 // handle for scripting and tests in the browser console
-window.MassSplat = { THREE, camera, controls, scene, spark, speed, lod, fullOnScreen, pickAt: (x, y) => { setRay({ clientX: x, clientY: y }); return pickSplat(); }, fitSurface, get splat() { return splat; }, get masses() { return masses; }, get groundY() { return groundY; }, get poly() { return poly; }, writeSplat: (...a) => writeSplat(...a), get vcb() { return vcb; }, get level() { return level; }, get work() { return work; }, get wizStep() { return wiz.step; }, healNotes, paint, sampler: () => screenSampler(),
+window.MassSplat = { THREE, camera, controls, scene, spark, speed, lod, perf: perfText, fullOnScreen, pickAt: (x, y) => { setRay({ clientX: x, clientY: y }); return pickSplat(); }, fitSurface, get splat() { return splat; }, get masses() { return masses; }, get groundY() { return groundY; }, get poly() { return poly; }, writeSplat: (...a) => writeSplat(...a), get vcb() { return vcb; }, get level() { return level; }, get work() { return work; }, get wizStep() { return wiz.step; }, healNotes, paint, sampler: () => screenSampler(),
   addMass(m) { pushHistory(); const n = { roof: "flat", pitch: 40, ridge: "w", kind: "mass", ...m, id: nextId++ }; masses.push(n); rebuild(); return n.id; },
   setMat(id, mat) { const m = byId(id); if (m) { m.mat = mat; rebuild(); updatePrompt(); } }, MATS };
 wizGo(0);

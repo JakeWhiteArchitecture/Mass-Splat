@@ -13,7 +13,8 @@ Built by Jake White Architecture.
 **Bring in the site**
 - Opens `.ply`, `.spz`, `.splat` and `.ksplat` Gaussian splats (for example, a phone capture from Niantic Scaniverse, Polycam or Luma).
 - An import wizard walks you through five steps: open the capture, flip it the right way up, level it from three ground points, set the ground (level 0), and set the scale from something of known length (a door, a wall, a gate).
-- **Big scans:** when a scan is slow to draw, MassSplat shows a lighter version while the view is moving (fewer pixels, and a thinned-out copy of the scan) and goes back to the full scan when it stops. It only does this if frames are actually running slow. Saved pictures are always full detail. Settings has a tick-box to turn it off.
+- **Big scans:** when a scan is slow to draw, MassSplat shows a lighter version while the view is moving (fewer pixels, and a thinned-out copy of the scan) and goes back to the full scan when it stops. It only does this if frames are actually running slow. On a scan so heavy that even the still view is slow, anything you do with the mouse or keys counts as moving, and the full scan comes back when you pause. Saved pictures are always full detail. Settings has a tick-box to turn it off.
+- **If it is slow:** the foot of Settings shows what the drawing is doing: frames a second still and moving, splats on screen, picture size and the graphics card in use. A red note in the top bar means the browser is not using the graphics card at all.
 - Pick any surface in the scan (S). MassSplat fits a plane to it and reports whether it is level, upright or sloping. If it is close to level or upright, it asks whether to build square to the world or follow the slope.
 
 **Splat palette (editing the scan)**
@@ -48,6 +49,7 @@ Built by Jake White Architecture.
 - **Render prompt:** writes a prompt describing the masses, materials and setting.
 - **View pair:** saves two matching images from the current camera, the clean scan and the scan with massing, ready to give an image model.
 - **Image:** saves the current view full screen.
+- Saved pictures always show the whole scan at full size, with the edges of the massing smoothed.
 - **Save / Open:** keeps the project as a `.json` file (masses, remove boxes, settings).
 - **Export .glb:** exports the massing for use in other 3D software.
 
@@ -95,7 +97,8 @@ It can also be hosted on GitHub Pages as it is: turn on Pages for the `main` bra
 - Upright splits need a flat-roofed mass. Tilted masses cannot be split yet.
 - Tolerances for "upright" surfaces default to 2°. Real walls in scans are often rougher, so 10° may suit better (Settings).
 - Bulge and flatten scan every splat on each click: about 0.3 s on a 0.8 million splat scan, slower on much bigger ones.
-- The lighter drawing for big scans speeds up orbiting, panning, zooming and dragging. It does not speed up opening a scan or the tools above. The thinned-out copy is built in the background the first time it is needed (a few seconds per million splats), and again after each edit to the scan, so the first slow orbit gets faster part-way through.
+- The lighter drawing for big scans speeds up orbiting, panning, zooming and dragging. It does not speed up opening a scan or the tools above. The thinned-out copy is built in the background (a few seconds per million splats): on opening for scans over a million splats, otherwise the first time it is needed, and again after each edit to the scan. Until it is ready only the pixel count is reduced.
+- On screen, the edges of the massing are not smoothed (anti-aliased), because that slows the scan down a good deal. Settings has "Smooth edges on screen (slower)" to turn it on; it takes effect the next time the page is opened. Saved pictures are smoothed either way.
 - Path-traced still renders and splat-matched lighting are not built yet.
 
 ---
