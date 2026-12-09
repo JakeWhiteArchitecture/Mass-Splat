@@ -153,8 +153,8 @@
   <div class="f"><span>Field of view °</span><input id="fov" type="number" min="15" max="110" step="1" value="55"></div>
   <div class="f"><span>Counts as level within °</span><input id="tolH" type="number" min="1" max="30" step="1" value="15"></div>
   <div class="f"><span>Counts as plumb within °</span><input id="tolV" type="number" min="0.5" max="20" step="0.5" value="2"></div>
-  <div class="f" title="Show a lighter version of a big scan: fewer splats than the limit below at all times, and fewer still while the view is moving if it is slow to draw. Saved pictures always show the whole scan."><span>Lighter drawing for big scans</span><input type="checkbox" id="fastMove" checked></div>
-  <div class="f" title="A scan with more splats than this is thinned to this many on screen (Spark's level of detail). Saved pictures always show the whole scan."><span>Most splats on screen (millions)</span><input id="lodCap" type="number" min="0.2" max="50" step="0.1" value="1"></div>
+  <div class="f" title="Draw the scan through Spark's level of detail: splats too small to see are merged, the scan is held to the limit below, and it gets lighter still while the view is moving if it is slow to draw. Saved pictures always show the whole scan."><span>Level of detail (faster)</span><input type="checkbox" id="fastMove" checked></div>
+  <div class="f" title="The most splats drawn on screen at once. Saved pictures always show the whole scan."><span>Most splats on screen (millions)</span><input id="lodCap" type="number" min="0.2" max="50" step="0.1" value="1"></div>
   <div class="f" title="Smooths the edges of the massing on screen. Slows the scan down a good deal. Saved pictures are smoothed either way."><span>Smooth edges on screen (slower)</span><input type="checkbox" id="smoothEdges"></div>
   <div class="row"><button class="btn" id="askReset">Ask again about slopes</button></div>
   <div id="perf" title="What the drawing is doing: useful to quote if a scan is slow" style="color:var(--dim); font-size:11.5px; line-height:1.5; white-space:pre-line; margin-top:8px"></div>

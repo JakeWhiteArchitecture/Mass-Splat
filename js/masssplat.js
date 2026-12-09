@@ -122,7 +122,7 @@ async function loadSplat(file) {
   } catch (e) { console.warn("spark-shadow unavailable", e); sshadow = null; }
   $("drop").classList.add("hidden");
   $("splatInfo").textContent = `${file.name} · ${splat.packedSplats?.numSplats?.toLocaleString?.() ?? ""} splats`;
-  if (speed.on && (splat.packedSplats?.numSplats ?? 0) > Math.min(1e6, speed.cap)) buildLod();   // a big scan: get the thinned-out copy ready now (see "Speed")
+  if (speed.on && (splat.packedSplats?.numSplats ?? 0) > 200000) buildLod();   // get the thinned-out copy ready now (see "Speed")
   resetSliders();
   if (pendingSplatState) { applySplatState(pendingSplatState); pendingSplatState = null; wizGo(5); }
   else { frameSplat(); wizGo(1); }
@@ -320,9 +320,10 @@ function wallRect(A, P, depth) {
 // pictures are always saved in full. Settings has a tick-box to turn all of this off.
 // On a scan so heavy that even the still view takes over 80 ms to draw (speed.rest), anything done with the mouse or
 // keys counts as movement too, so drawing and hovering stay usable; the full scan comes back when you pause.
-// A scan with more splats than speed.cap (a million unless changed in Settings) is never drawn in full on screen:
-// even the still view is Spark's level of detail, holding to that many splats. Only two things bring the whole
-// scan back: saving a picture, and an edit to the scan, until the thinned copy has been rebuilt to match.
+// Level of detail is always on: even the still view is drawn from the thinned copy, which merges splats too small
+// to see from where the camera is and holds the scan to speed.cap splats (a million unless changed in Settings).
+// Only two things bring the whole scan back: saving a picture, and an edit to the scan, until the thinned copy has
+// been rebuilt to match. (Scans under 200,000 splats are left alone: there is nothing to gain.)
 const fullPR = Math.min(devicePixelRatio, 2);
 const speed = { on: true, q: 1, moving: false, lastMove: 0, lastActive: performance.now(), lastDraw: 0, lastFrame: 0,
   ema: 0, since: 0, pr: fullPR, drag: null, pos: new THREE.Vector3(), quat: new THREE.Quaternion(), fullFrames: 0,
@@ -370,13 +371,13 @@ function frame() {
   // fewer pixels: down to half the size each way, in steps of an eighth so the drawing surface isn't resized all the time
   const pr = moving ? Math.max(0.5 * fullPR, Math.round(fullPR * Math.sqrt(speed.q) * 8) / 8) : fullPR;
   if (pr !== speed.pr) { speed.pr = pr; renderer.setPixelRatio(pr); }
-  // fewer splats: Spark's level of detail, once the thinned copy is ready. Always for a scan over the limit; for any
-  // other scan only while it is moving and slow.
+  // fewer splats: Spark's level of detail, always on once the thinned copy is ready. At rest it holds to the limit;
+  // while the view is moving and slow, to fewer still.
   if (splat) {
-    const n = splat.packedSplats?.numSplats ?? 0, light = moving && speed.q < 0.9, big = speed.on && n > speed.cap;
-    if ((light || big) && lod.state === "none" && !lod.wanted && n > 200000) buildLod();   // (after an edit, scanEdited rebuilds it)
-    const thin = (light || big) && lod.state === "ready" && !speed.exporting;
-    if (thin) spark.lodSplatCount = light ? Math.max(150000, Math.min(big ? speed.cap : n, Math.round(n * speed.q))) : speed.cap;
+    const n = splat.packedSplats?.numSplats ?? 0, light = moving && speed.q < 0.9, use = speed.on && n > 200000;
+    if (use && lod.state === "none" && !lod.wanted) buildLod();   // (after an edit, scanEdited rebuilds it)
+    const thin = use && lod.state === "ready" && !speed.exporting;
+    if (thin) spark.lodSplatCount = light ? Math.max(150000, Math.min(speed.cap, Math.round(n * speed.q))) : speed.cap;
     if ((splat.enableLod === true) !== thin) { splat.enableLod = thin; if (!thin) splat.raycastIndices = undefined; }
   }
   if (now - speed.perfAt > 1000) { speed.perfAt = now; if (!$("popSettings").classList.contains("hidden")) $("perf").textContent = perfText(); }
@@ -387,13 +388,14 @@ function frame() {
   speed.fullFrames = !moving && pr === fullPR && !splat?.enableLod && fullOnScreen() ? speed.fullFrames + 1 : 0;
   speed.restFrames = !moving && pr === fullPR ? speed.restFrames + 1 : 0;
 }
+const thinOn = () => !!splat?.enableLod;
 // What the drawing is doing, in words: shown at the foot of Settings, for when a scan is slow.
 function perfText() {
   const n = splat?.packedSplats?.numSplats ?? 0, fps = (ms) => (ms ? `${(1000 / ms).toFixed(ms > 100 ? 1 : 0)} frames a second` : "not measured yet");
   return [
     `Still view: ${fps(speed.rest)}`,
     `Moving: ${fps(speed.moveMs)}, keeping ${Math.round(speed.q * 100)}%`,
-    `Scan: ${n.toLocaleString()} splats, ${(spark.display?.numSplats ?? 0).toLocaleString()} on screen${n > speed.cap && speed.on ? ` (held to ${speed.cap.toLocaleString()})` : ""}`,
+    `Scan: ${n.toLocaleString()} splats, ${(spark.display?.numSplats ?? 0).toLocaleString()} on screen${thinOn() ? ` (level of detail, limit ${speed.cap.toLocaleString()})` : " (whole scan)"}`,
     `Picture: ${renderer.domElement.width} × ${renderer.domElement.height}${smooth ? ", smoothed" : ""}; thinned copy: ${lod.state}`,
     `Graphics: ${gpuName}`,
   ].join("\n");
