@@ -122,7 +122,7 @@ async function loadSplat(file) {
   } catch (e) { console.warn("spark-shadow unavailable", e); sshadow = null; }
   $("drop").classList.add("hidden");
   $("splatInfo").textContent = `${file.name} · ${splat.packedSplats?.numSplats?.toLocaleString?.() ?? ""} splats`;
-  if ((splat.packedSplats?.numSplats ?? 0) > 1e6) buildLod();   // a big scan: get the thinned-out copy ready now (see "Speed")
+  if (speed.on && (splat.packedSplats?.numSplats ?? 0) > Math.min(1e6, speed.cap)) buildLod();   // a big scan: get the thinned-out copy ready now (see "Speed")
   resetSliders();
   if (pendingSplatState) { applySplatState(pendingSplatState); pendingSplatState = null; wizGo(5); }
   else { frameSplat(); wizGo(1); }
@@ -320,10 +320,13 @@ function wallRect(A, P, depth) {
 // pictures are always saved in full. Settings has a tick-box to turn all of this off.
 // On a scan so heavy that even the still view takes over 80 ms to draw (speed.rest), anything done with the mouse or
 // keys counts as movement too, so drawing and hovering stay usable; the full scan comes back when you pause.
+// A scan with more splats than speed.cap (a million unless changed in Settings) is never drawn in full on screen:
+// even the still view is Spark's level of detail, holding to that many splats. Only two things bring the whole
+// scan back: saving a picture, and an edit to the scan, until the thinned copy has been rebuilt to match.
 const fullPR = Math.min(devicePixelRatio, 2);
 const speed = { on: true, q: 1, moving: false, lastMove: 0, lastActive: performance.now(), lastDraw: 0, lastFrame: 0,
   ema: 0, since: 0, pr: fullPR, drag: null, pos: new THREE.Vector3(), quat: new THREE.Quaternion(), fullFrames: 0,
-  lastInput: 0, rest: 0, moveMs: 0, drewFull: false, exporting: false, perfAt: 0 };
+  lastInput: 0, rest: 0, moveMs: 0, restFrames: 0, exporting: false, perfAt: 0, cap: 1e6 };
 const lod = { state: "none", job: 0, timer: 0, wanted: false };   // none → building → ready (or failed)
 // Spark forgets a scan's level-of-detail tree after 3 s out of use and then takes a moment to set it up again, which
 // would be every time the view starts moving. Five minutes keeps it to hand (and still clears superseded copies).
@@ -335,6 +338,7 @@ renderer.domElement.addEventListener("pointerdown", (e) => { speed.drag = { x: e
 addEventListener("pointermove", (e) => { const d = speed.drag; if (d && !d.far && Math.hypot(e.clientX - d.x, e.clientY - d.y) > 4) d.far = true; }, true);
 for (const ev of ["pointerup", "pointercancel"]) addEventListener(ev, () => { speed.drag = null; }, true);
 $("fastMove").onchange = (e) => { speed.on = e.target.checked; };
+$("lodCap").onchange = (e) => { speed.cap = Math.max(0.2, +e.target.value || 1) * 1e6; };
 $("smoothEdges").checked = smooth;
 $("smoothEdges").onchange = (e) => {
   try { localStorage.setItem("masssplat.smooth", e.target.checked ? "1" : "0"); } catch (err) { /* no storage */ }
@@ -350,8 +354,8 @@ function frame() {
   const dPos = speed.pos.distanceTo(camera.position), dAng = speed.quat.angleTo(camera.quaternion);
   if (dPos > 0 || dAng > 0) { speed.lastActive = now; speed.pos.copy(camera.position); speed.quat.copy(camera.quaternion); }
   if (dPos > 2e-3 * Math.max(0.5, camera.position.distanceTo(controls.target)) || dAng > 2e-3 || speed.drag?.far) speed.lastMove = now;
-  // how long the full, still view takes to draw: the time from one full frame to the next
-  if (speed.drewFull && dt < 10000) speed.rest = speed.rest ? speed.rest * 0.7 + dt * 0.3 : dt;
+  // how long the still view takes to draw: the time from one settled, still frame to the next
+  if (speed.restFrames >= 3 && dt < 10000) speed.rest = speed.rest ? speed.rest * 0.7 + dt * 0.3 : dt;
   const heavy = speed.rest > 80 && now - speed.lastInput < 400;
   const moving = speed.on && !speed.exporting && (now - speed.lastMove < 250 || heavy);
   if (moving) {
@@ -366,21 +370,22 @@ function frame() {
   // fewer pixels: down to half the size each way, in steps of an eighth so the drawing surface isn't resized all the time
   const pr = moving ? Math.max(0.5 * fullPR, Math.round(fullPR * Math.sqrt(speed.q) * 8) / 8) : fullPR;
   if (pr !== speed.pr) { speed.pr = pr; renderer.setPixelRatio(pr); }
-  // fewer splats: Spark's level of detail, switched on only while moving and only once the thinned copy is ready
+  // fewer splats: Spark's level of detail, once the thinned copy is ready. Always for a scan over the limit; for any
+  // other scan only while it is moving and slow.
   if (splat) {
-    const n = splat.packedSplats?.numSplats ?? 0, light = moving && speed.q < 0.9;
-    if (light && lod.state === "none" && n > 200000) buildLod();
-    const thin = light && lod.state === "ready";
-    if (thin) spark.lodSplatCount = Math.max(150000, Math.round(n * speed.q));
+    const n = splat.packedSplats?.numSplats ?? 0, light = moving && speed.q < 0.9, big = speed.on && n > speed.cap;
+    if ((light || big) && lod.state === "none" && !lod.wanted && n > 200000) buildLod();   // (after an edit, scanEdited rebuilds it)
+    const thin = (light || big) && lod.state === "ready" && !speed.exporting;
+    if (thin) spark.lodSplatCount = light ? Math.max(150000, Math.min(big ? speed.cap : n, Math.round(n * speed.q))) : speed.cap;
     if ((splat.enableLod === true) !== thin) { splat.enableLod = thin; if (!thin) splat.raycastIndices = undefined; }
   }
   if (now - speed.perfAt > 1000) { speed.perfAt = now; if (!$("popSettings").classList.contains("hidden")) $("perf").textContent = perfText(); }
-  if (speed.on && now - speed.lastActive > 1500 && now - speed.lastDraw < 250) { speed.drewFull = false; return; }   // at rest: four frames a second
+  if (speed.on && now - speed.lastActive > 1500 && now - speed.lastDraw < 250) { speed.restFrames = 0; return; }   // at rest: four frames a second
   speed.lastDraw = now;
   placeSun(); syncShadows(); updateShadows(); renderer.render(scene, camera);
   // how many frames in a row have been drawn in full (full size, the whole scan): saving a picture waits for this
   speed.fullFrames = !moving && pr === fullPR && !splat?.enableLod && fullOnScreen() ? speed.fullFrames + 1 : 0;
-  speed.drewFull = speed.fullFrames > 0;
+  speed.restFrames = !moving && pr === fullPR ? speed.restFrames + 1 : 0;
 }
 // What the drawing is doing, in words: shown at the foot of Settings, for when a scan is slow.
 function perfText() {
@@ -388,7 +393,7 @@ function perfText() {
   return [
     `Still view: ${fps(speed.rest)}`,
     `Moving: ${fps(speed.moveMs)}, keeping ${Math.round(speed.q * 100)}%`,
-    `Scan: ${n.toLocaleString()} splats, ${(spark.display?.numSplats ?? 0).toLocaleString()} on screen`,
+    `Scan: ${n.toLocaleString()} splats, ${(spark.display?.numSplats ?? 0).toLocaleString()} on screen${n > speed.cap && speed.on ? ` (held to ${speed.cap.toLocaleString()})` : ""}`,
     `Picture: ${renderer.domElement.width} × ${renderer.domElement.height}${smooth ? ", smoothed" : ""}; thinned copy: ${lod.state}`,
     `Graphics: ${gpuName}`,
   ].join("\n");
@@ -1930,8 +1935,12 @@ addEventListener("keyup", (e) => { keys.ctrl = e.ctrlKey || e.metaKey; keys.shif
 // ---------- Views and prompt ----------
 $("fov").onchange = (e) => { camera.fov = +e.target.value; camera.updateProjectionMatrix(); };
 function shot(name, showMass, then, tries = 0) {
-  // wait for the full-detail picture (but not for ever: after 15 s save what there is)
-  if (tries < 150 && settling()) { setTimeout(() => shot(name, showMass, then, tries + 1), 100); return; }
+  // wait for the full-detail picture (but not for ever: after a minute save what there is)
+  if (tries < 600 && settling()) {
+    if (tries === 3) updateHud("· getting the whole scan on screen for the picture…");
+    setTimeout(() => shot(name, showMass, then, tries + 1), 100); return;
+  }
+  if (tries >= 3) updateHud();
   speed.exporting = false;
   const vis = [massGroup.visible, grid.visible, markers.visible], op = matMass.opacity;
   const gv = guides.visible, rv = removeGroup.visible; guides.visible = false; removeGroup.visible = false;
