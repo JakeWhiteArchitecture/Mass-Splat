@@ -43,6 +43,12 @@ body[data-dock=scan] .tool[data-dock=model], body[data-dock=model] .tool[data-do
 #hud { position:fixed; bottom:66px; left:50%; transform:translateX(-50%); max-width:min(760px,90vw); padding:5px 11px;
   background:rgba(16,18,22,.88); border-radius:5px; color:var(--text); font-size:12.5px; pointer-events:none; z-index:4; text-align:center; }
 #hud:empty { display:none; }
+#busy { position:fixed; inset:0; z-index:30; pointer-events:none; display:flex; justify-content:center; align-items:flex-start; }
+#busy.block { pointer-events:auto; cursor:progress; }
+#busyPill { margin-top:52px; display:flex; align-items:center; gap:9px; padding:7px 14px 7px 11px; border-radius:18px; background:var(--bar); border:1px solid var(--acc);
+  box-shadow:0 8px 28px rgba(0,0,0,.5); font-size:13px; }
+#busyPill i { width:14px; height:14px; border-radius:50%; border:2px solid var(--line); border-top-color:var(--acc); animation:busyspin .8s linear infinite; }
+@keyframes busyspin { to { transform:rotate(360deg); } }
 
 /* floating cards */
 .card { position:fixed; background:var(--bar); border:1px solid var(--line); border-radius:8px; box-shadow:0 8px 28px rgba(0,0,0,.5); z-index:6; }
@@ -57,6 +63,10 @@ body[data-dock=scan] .tool[data-dock=model], body[data-dock=model] .tool[data-do
 .btn { background:var(--bar2); border:1px solid var(--line); border-radius:5px; padding:5px 10px; }
 .btn:hover { border-color:#4c525e; }
 .btn.pri { background:var(--acc); border-color:var(--acc); color:#111; font-weight:600; }
+.btn:disabled { opacity:.4; cursor:default; }
+.btn.on { border-color:var(--rm); color:#fff; background:rgba(224,69,58,.25); }
+#rmCount { font-size:15px; font-weight:600; margin:6px 0 2px; }
+#rmHelp { font-size:12px; color:var(--dim); margin-bottom:2px; }
 .row { display:flex; gap:6px; margin-top:8px; }
 .row .btn { flex:1; }
 

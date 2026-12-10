@@ -108,6 +108,17 @@
   <div class="nav"><button class="btn" data-wiz="back">Back</button><span class="sp"></span><button class="btn" data-wiz="skip">Skip</button></div>
 </div>
 
+<!-- remove: the boxes waiting to be processed -->
+<div id="rmBox" class="card hidden" style="top:50px;right:12px;width:224px;padding:10px 12px">
+  <h3>Remove</h3>
+  <div id="rmCount">No boxes yet</div>
+  <div id="rmHelp"></div>
+  <div class="row"><button class="btn" id="rmAdd" title="Draw another box (R). All the boxes together are removed as one shape.">Draw a box</button></div>
+  <div class="f" title="Fill the hole with the ground or wall that runs through it, copied from round about"><span>Heal surfaces</span><input type="checkbox" id="rmHeal" checked></div>
+  <div class="f" title="Look for the shadow the removed thing cast on the ground and lighten it"><span>Remove its shadow</span><input type="checkbox" id="rmShadow"></div>
+  <div class="row"><button class="btn pri" id="rmGo" title="Remove everything inside the boxes and heal the hole, once, as a single shape. Undo brings it back.">Process</button><button class="btn" id="rmCancel">Cancel</button></div>
+</div>
+
 <!-- selected mass -->
 <div id="selBox" class="card hidden" style="top:50px;right:12px;width:224px;padding:10px 12px">
   <h3 id="selTitle">Mass</h3>
@@ -125,8 +136,6 @@
     <div class="f"><span>Pitch °</span><input id="mP" type="number" step="1"></div>
     <div class="f"><span>Ridge</span><select id="mRidge"><option value="w">Along length</option><option value="d">Along width</option></select></div>
   </div>
-  <div class="f hidden" id="healRow"><span>Heal surfaces</span><input type="checkbox" id="mHeal" checked></div>
-  <div class="f hidden" id="shadowRow"><span>Remove its shadow</span><input type="checkbox" id="mShadow"></div>
   <div id="mInfo"></div>
 </div>
 
@@ -186,13 +195,15 @@
   <div class="row"><button class="btn" id="bCreditsClose">Close</button></div>
 </div>
 <div id="hud"></div>
+<!-- working note -->
+<div id="busy" class="hidden"><div id="busyPill"><i></i><span id="busyText">Working…</span></div></div>
 
 <div id="tools">
   <div class="seg" title="Tab switches"><button data-setdock="scan">Splat</button><button data-setdock="model">Model</button></div>
   <div class="sep"></div>
   <button class="tool" id="bWiz" data-dock="scan" data-tip="Import wizard"><svg><use href="#i-wiz"/></svg></button>
   <button class="tool" data-mode="surface" data-tip="Pick surface"><svg><use href="#i-surface"/></svg><kbd>S</kbd></button>
-  <button class="tool rm" data-mode="remove" data-dock="scan" data-tip="Remove: box out part of the scan"><svg><use href="#i-remove"/></svg><kbd>R</kbd></button>
+  <button class="tool rm" data-mode="remove" data-dock="scan" data-tip="Remove: box out part of the scan, in as many boxes as it takes, then Process"><svg><use href="#i-remove"/></svg><kbd>R</kbd></button>
   <button class="tool" data-mode="bulge" data-dock="scan" data-tip="Bulge: push the scan's surface out (Shift: in)"><svg><use href="#i-bulge"/></svg><kbd>B</kbd></button>
   <button class="tool" data-mode="flatten" data-dock="scan" data-tip="Flatten: level out bumps in the scan's surface"><svg><use href="#i-flatten"/></svg><kbd>F</kbd></button>
   <button class="tool" data-mode="clone" data-dock="scan" data-tip="Clone brush: copy one part of the surface over another"><svg><use href="#i-clone"/></svg><kbd>C</kbd></button>

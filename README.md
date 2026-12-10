@@ -22,8 +22,12 @@ Built by Jake White Architecture.
 - Pick any surface in the scan (S). MassSplat fits a plane to it and reports whether it is level, upright or sloping. If it is close to level or upright, it asks whether to build square to the world or follow the slope.
 
 **Splat palette (editing the scan)**
-- **Remove (R):** draw a box round anything in the way (a sculpture, a car, a shed) and it disappears.
-  - **Heal surfaces:** fills the hole with the surrounding ground. It copies the dominant texture as fine dots, follows the real ground height and fades out beyond the box edge.
+- **Remove (R):** box out anything in the way (a sculpture, a car, a shed), in as many boxes as it takes, then remove it in one go.
+  - Draw a box. A **Remove** panel appears top right and the splats inside the box go faint, so you can see what will be taken. Nothing is removed yet.
+  - **Add another box** (or R again) for the next one. Drag a box's faces to adjust it. Keep going until the whole thing is covered: the boxes are treated as one shape.
+  - **Process** removes everything inside the boxes and heals the hole once, as a single shape. The boxes disappear. A note on screen shows it working.
+  - **Undo** brings the boxes and the scan back. Apart from that it is final: there is nothing left to move or edit afterwards.
+  - **Heal surfaces:** fills the hole with the surrounding ground. It copies the dominant texture as fine dots, follows the real ground height and fades out beyond the edge of the shape.
   - **Remove its shadow:** looks for the zone where the removed object's shadow fell and lightens it.
 - **Bulge (B):** push the scan's surface out in a circle, or Shift+click to dent it in.
   - Set the radius and height in mm. The Edge slider runs from sharp (a flat-topped step) to bell (a smooth bell curve).
@@ -54,7 +58,7 @@ Built by Jake White Architecture.
 - **View pair:** saves two matching images from the current camera, the clean scan and the scan with massing, ready to give an image model.
 - **Image:** saves the current view full screen.
 - Saved pictures always show the whole scan at full size, with the edges of the massing smoothed.
-- **Save / Open:** keeps the project as a `.json` file (masses, remove boxes, settings).
+- **Save / Open:** keeps the project as a `.json` file (masses, what has been removed, settings). The healing is worked out again when the project is opened, from the view it opens in.
 - **Export .glb:** exports the massing for use in other 3D software.
 
 ---
@@ -100,6 +104,7 @@ It can also be hosted on GitHub Pages as it is: turn on Pages for the `main` bra
 - The line tool splits rectangular masses only, along a line parallel to an edge.
 - Upright splits need a flat-roofed mass. Tilted masses cannot be split yet.
 - Finding the ground on opening is a best guess. It can stand a scan on a wall when the scan is mostly one elevation with little ground and no sky or distant background in it, and a bare room can come in upside down. The buttons in the wizard put that right.
+- Healing takes its colours from what is on screen when you press Process, so process from a view that shows the ground or wall round the thing you are removing.
 - Tolerances for "upright" surfaces default to 2°. Real walls in scans are often rougher, so 10° may suit better (Settings).
 - Bulge and flatten scan every splat on each click: about 0.3 s on a 0.8 million splat scan, slower on much bigger ones.
 - The lighter drawing for big scans speeds up orbiting, panning, zooming and dragging. It does not speed up opening a scan or the tools above. The thinned-out copy is built in the background (a few seconds per million splats) when a scan is opened, and again after each edit to the scan. Until it is ready the whole scan is drawn.

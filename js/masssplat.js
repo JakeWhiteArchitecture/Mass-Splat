@@ -68,7 +68,7 @@ function syncShadows() {
     // a mirror's look is its reflection, which doesn't dim in shade: a shadow layer over it would only grey it out
     want.add(o);
   });
-  for (const pm of [healMesh, paintMesh]) if (pm && pm.parent) { pm.castShadow = false; pm.receiveShadow = true; want.add(pm); }
+  for (const pm of [...healMeshes.values(), paintMesh]) if (pm && pm.parent) { pm.castShadow = false; pm.receiveShadow = true; want.add(pm); }
   for (const o of shadowRegs) if (!want.has(o)) { sshadow.remove(o); shadowRegs.delete(o); shadowsStale = true; }
   for (const o of want) if (!shadowRegs.has(o)) {
     if (o.isMesh && !o.isSplatMesh && o.castShadow === undefined) o.castShadow = true;
@@ -91,9 +91,12 @@ grid.material.transparent = true; grid.material.opacity = 0.5;
 scene.add(grid);
 const massGroup = new THREE.Group(); scene.add(massGroup);
 const removeGroup = new THREE.Group(); scene.add(removeGroup);
-// Remove boxes hide the splats inside them: one edit, one box-shaped region per remove box, opacity multiplied to 0.
+// Remove boxes that are waiting to be processed show the splats inside them at half strength (dimEdit), so you can
+// see what will go. Once processed, the splats are made transparent in the scan's data (see applyDataCuts); cutEdit
+// hides them on screen straight away, and is dropped again once the data change has reached the screen.
 const cutEdit = new SplatEdit({ rgbaBlendMode: SplatEditRgbaBlendMode.MULTIPLY, softEdge: 0.02 });
-scene.add(cutEdit);
+const dimEdit = new SplatEdit({ rgbaBlendMode: SplatEditRgbaBlendMode.MULTIPLY, softEdge: 0.02 });
+scene.add(cutEdit); scene.add(dimEdit);
 const markers = new THREE.Group(); scene.add(markers);
 
 function resize() {
@@ -103,12 +106,32 @@ function resize() {
 addEventListener("resize", resize); resize();
 renderer.setAnimationLoop(frame);   // see "Speed" below
 
+// ---------- Working note ----------
+// A long job (healing a hole, mostly) is done in short bursts with a pause between them, so the page never stops
+// answering and the browser never offers to stop the script. busy("text") shows a small note with a spinner;
+// busy("text", true) also keeps clicks and keys out until the job is done; busy() takes it away.
+const job = { on: false, block: false, hold: false, last: 0, longest: 0 };   // longest: the longest burst of the last heal, in ms
+function busy(text, block) {
+  job.on = !!text; job.block = !!text && !!block;
+  $("busy").classList.toggle("hidden", !text); $("busy").classList.toggle("block", job.block);
+  if (text) $("busyText").textContent = text;
+}
+// Called often from inside a long job: if about a twentieth of a second has gone by, hand back to the browser for a
+// moment (which also lets it redraw the note, with the new text if one is given).
+async function breathe(text) {
+  const run = performance.now() - job.last; if (run > job.longest) job.longest = run;
+  if (run < 40) return;
+  if (text) $("busyText").textContent = text;
+  await new Promise((r) => setTimeout(r, 0));
+  job.last = performance.now();
+}
+
 // ---------- Splat ----------
 let splat = null, splatName = "";
 async function loadSplat(file) {
-  if (splat) { sshadow?.remove(splat); scene.remove(splat); splat.dispose?.(); splat = null; cutSaved.clear(); }
+  if (splat) { sshadow?.remove(splat); scene.remove(splat); splat.dispose?.(); splat = null; cutSaved.clear(); dropHeals(); }
   clearTimeout(lod.timer); lod.job++; lod.state = "none"; lod.wanted = false; speed.q = 1; speed.rest = speed.moveMs = 0;
-  $("splatInfo").textContent = "Loading " + file.name + "…";
+  $("splatInfo").textContent = "Loading " + file.name + "…"; busy("Opening " + file.name + "…");
   const bytes = new Uint8Array(await file.arrayBuffer());
   splatName = file.name;
   splat = new SplatMesh({ fileBytes: bytes, fileName: file.name, raycastable: true });
@@ -118,7 +141,7 @@ async function loadSplat(file) {
   fileQuat.set(0, 0, 0, 1); if (!/\.spz$/i.test(file.name)) fileQuat.set(1, 0, 0, 0);
   splat.quaternion.copy(fileQuat);
   scene.add(splat);
-  try { await splat.initialized; } catch (e) { $("splatInfo").textContent = "Could not read that file: " + e.message; return; }
+  try { await splat.initialized; } catch (e) { $("splatInfo").textContent = "Could not read that file: " + e.message; busy(); return; }
   wiz.flipped = false; wiz.auto = !pendingSplatState && standUp();
   try {
     if (!sshadow) sshadow = new SparkShadow({ renderer, light: sun, alphaThreshold: 0.35 });
@@ -130,6 +153,8 @@ async function loadSplat(file) {
   resetSliders();
   if (pendingSplatState) { applySplatState(pendingSplatState); pendingSplatState = null; wizGo(5); }
   else { frameSplat(); wizGo(1); }
+  busy();
+  syncVoids(true);   // anything already removed in an opened project is removed from this scan too
 }
 // Stand the scan on its own ground (see findUp). Turns it the least it can from the file type's usual way up, so a
 // scan that was already right barely moves. False, and nothing changed, when no ground could be made out.
@@ -462,6 +487,7 @@ $("smoothEdges").onchange = (e) => {
 };
 
 function frame() {
+  if (job.hold) { speed.lastFrame = performance.now(); return; }   // mid-job: leave the picture as it is, all the time goes to the job
   const now = performance.now(), dt = now - speed.lastFrame; speed.lastFrame = now;
   controls.update();
   // "moving" means a drag in the view, or the camera turning or shifting by more than about a tenth of a degree this
@@ -545,7 +571,8 @@ function scanEdited() {
 // Saved pictures are always full detail: full size and every splat. This is true while the view is still being drawn
 // light, or has only just gone back to full. It switches the view back to full, and the caller tries again shortly.
 function settling() {
-  speed.exporting = true; speed.lastActive = performance.now();   // (exporting: draw in full whatever the mouse is doing)
+  if (!speed.exporting) { speed.exporting = true; syncCuts(); speed.fullFrames = 0; }   // (no faint zones in a saved picture)
+  speed.lastActive = performance.now();   // (exporting: draw in full whatever the mouse is doing)
   return speed.fullFrames < 2;
 }
 
@@ -592,8 +619,8 @@ const snapV = (v) => { const s = +$("snap").value / 1000; return s > 0 && !keys.
 // ---------- Masses ----------
 let masses = [], nextId = 1, selected = null;
 const history = [];
-const pushHistory = () => { history.push(JSON.stringify(masses)); if (history.length > 100) history.shift(); };
-function undo() { if (!history.length) return; masses = JSON.parse(history.pop()); select(null); rebuild(); }
+const pushHistory = () => { history.push(JSON.stringify({ masses, voids })); if (history.length > 100) history.shift(); };
+function undo() { if (!history.length) return; ({ masses, voids } = JSON.parse(history.pop())); select(null); updatePrompt(); }
 
 function roofGeometry(m) {
   // profile across the span, extruded along the ridge; built along local x then turned if the ridge runs along the width
@@ -629,7 +656,7 @@ const matMass = new THREE.MeshStandardMaterial({ color: 0xf4f4f0, roughness: 0.9
   transparent: false, opacity: 1, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
 const matEdge = new THREE.LineBasicMaterial({ color: 0x222222 });
 const matEdgeSel = new THREE.LineBasicMaterial({ color: 0xf08a24 });
-const matRemove = new THREE.MeshBasicMaterial({ color: 0xe0453a, transparent: true, opacity: 0.14, depthWrite: false, side: THREE.DoubleSide });
+const matRemove = new THREE.MeshBasicMaterial({ color: 0xe0453a, transparent: true, opacity: 0.05, depthWrite: false, side: THREE.DoubleSide });   // barely there: the faint splats inside are the thing to look at
 const matRemoveEdge = new THREE.LineDashedMaterial({ color: 0xe0453a, dashSize: 0.08, gapSize: 0.05 });
 // ---------- Materials ----------
 // Textured materials are ambientCG CC0 sets, loaded from the zuujis-cc0 GitHub mirror. "size" is how many metres one
@@ -816,12 +843,11 @@ function rebuild() {
   for (const m of masses) (m.kind === "remove" ? removeGroup : massGroup).add(buildMass(m));
   if (preview) (preview.kind === "remove" ? removeGroup : massGroup).add(buildMass(preview));
   syncCuts();
+  syncVoids();
   showSelected();
+  showRemove();
   refreshFaceHi();
-  const sig = JSON.stringify(masses.filter((m) => m.kind === "remove"));
-  if (sig !== lastHealSig) { lastHealSig = sig; scheduleHeal(); }
 }
-let lastHealSig = "[]";
 // World matrix of a box's centre (turn on plan, then any tilt about its pivot).
 function boxMatrix(m) {
   const M = new THREE.Matrix4().compose(new THREE.Vector3(m.cx, m.base + m.h / 2, m.cz),
@@ -835,13 +861,65 @@ function boxMatrix(m) {
   return M;
 }
 
-// ---------- Heal: fill the hole a remove box leaves in the surfaces that run through it ----------
-// Inside a remove box the scan is hidden, and whatever stood there also hid the ground or wall behind it from the
-// camera, so there is nothing to show. For each near-flat surface running through the box (found in a ring of scan
-// just outside it), fill the part inside the box with new splats coloured from that same surface nearby. It reads as
-// matching material, not a true continuation; the image model repaints it anyway.
-let healMesh = null, healTimer = null;
+// ---------- Remove and heal ----------
+// Remove boxes wait (kind "remove" in masses, shown as dashed red boxes with the scan inside them faint) until Process
+// is pressed. Then all of them together become one void: the splats inside any of them are made transparent, the hole
+// is healed once, as a single shape, and the boxes go. Voids are kept in the project and in the undo history, so Undo
+// brings the boxes back and the scan with them; nothing else changes a void once it is made.
+// Heal: whatever stood in the void also hid the ground or wall behind it from the camera, so there is nothing to
+// show there. For each near-flat surface running through the void (found in a ring of scan just outside it), fill the
+// part inside with new splats coloured from that same surface nearby. It reads as matching material, not a true
+// continuation; the image model repaints it anyway. Each void is healed once, from the view at the time, and the
+// result kept: healing again from another view would give a different patch.
+let voids = [];                       // { id, boxes: [box, ...], heal, unshadow }
+const healMeshes = new Map();         // void id -> its patch
+const healDone = new Set(), hideNow = new Set();   // voids already healed; voids still hidden by cutEdit
+let healTimer = null, voidSig = "[]";
 const healNotes = {};
+function dropHeals() { for (const hm of healMeshes.values()) { scene.remove(hm); hm.dispose?.(); } healMeshes.clear(); healDone.clear(); hideNow.clear(); voidSig = ""; }
+// Bring the scan into line with the list of voids: called on every rebuild, does nothing unless the list has changed.
+function syncVoids(force) {
+  const sig = JSON.stringify(voids.map((v) => v.id));
+  if (sig === voidSig && !force) return;
+  voidSig = sig;
+  const ids = new Set(voids.map((v) => v.id));
+  for (const [id, hm] of healMeshes) if (!ids.has(id)) { scene.remove(hm); hm.dispose?.(); healMeshes.delete(id); }
+  for (const id of [...healDone]) if (!ids.has(id)) healDone.delete(id);
+  for (const id of [...hideNow]) if (!ids.has(id)) hideNow.delete(id);
+  if (!splat) return;
+  for (const v of voids) if (!healDone.has(v.id)) hideNow.add(v.id);
+  applyDataCuts(); syncCuts();
+  clearTimeout(healTimer);
+  if (hideNow.size) healTimer = setTimeout(healPending, 300);   // a few frames on, so the view the colours are read from shows the hole
+}
+async function healPending() {
+  if (job.hold) return;                                     // already at it: that run picks up anything new
+  let note = "";
+  try { for (;;) {
+    const v = voids.find((x) => !healDone.has(x.id)); if (!v) break;
+    healDone.add(v.id);
+    let mesh = null;
+    if (v.heal !== false) {
+      busy("Healing the hole…", true); job.hold = true;
+      try { mesh = await healVoid(v); } catch (e) { console.warn("heal failed", e); }
+      job.hold = false;
+    }
+    if (!voids.some((x) => x.id === v.id)) { mesh?.dispose?.(); continue; }   // undone meanwhile
+    if (mesh) { healMeshes.set(v.id, mesh); scene.add(mesh); }
+    note = "Removed" + (v.heal === false ? "" : mesh ? " and healed" : " (nothing found to heal it with)") + (healNotes[v.id] ? ". " + healNotes[v.id] : ".") + " Ctrl+Z brings it back.";
+  }
+  } finally { job.hold = false; busy(); }                   // whatever happens, hand the page back
+  if (note) updateHud(note);
+  clearTimeout(healPending.t); healPending.t = setTimeout(unhide, 2500);
+}
+// Stop hiding the new voids on screen once the scan's own data shows them empty (the thinned copy used for level of
+// detail has to be rebuilt first on a big scan).
+function unhide() {
+  if (!hideNow.size) return;
+  if (lod.state === "building" || (lod.wanted && lod.state === "none")) { healPending.t = setTimeout(unhide, 1000); return; }
+  hideNow.clear(); syncCuts();
+}
+
 // 2D helpers for the shadow zone
 function hull2(P) {
   const p = P.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]); if (p.length < 3) return p;
@@ -864,7 +942,6 @@ function edgeDist(H, x, y) {
   }
   return d;
 }
-function scheduleHeal() { clearTimeout(healTimer); healTimer = setTimeout(heal, 250); }
 // Render this view without the massing and guides, and return a function giving the on-screen colour at a world point
 // (null if it's off screen or nothing is drawn there).
 function screenSampler() {
@@ -883,57 +960,82 @@ function screenSampler() {
   const g2 = c2.getContext("2d", { willReadFrequently: true }); g2.drawImage(src, 0, 0);
   const px = g2.getImageData(0, 0, bw, bh).data;
   hideList.forEach((o, i) => (o.visible = was[i]));
-  const pv = new THREE.Vector3();
+  // (the view is kept with the picture, so the answers stay right if the camera has moved on since)
+  camera.updateMatrixWorld(); const pv = new THREE.Vector3(), VP = new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
   return (w) => {
-    pv.copy(w).project(camera);
+    pv.copy(w).applyMatrix4(VP);
     if (pv.z > 1 || Math.abs(pv.x) > 0.98 || Math.abs(pv.y) > 0.98) return null;
     const x = Math.round((pv.x + 1) / 2 * (bw - 1)), y = Math.round((1 - pv.y) / 2 * (bh - 1)), i = (y * bw + x) * 4;
     if (px[i + 3] < 200 || px[i] + px[i + 1] + px[i + 2] < 6) return null;
     return new THREE.Color(px[i] / 255, px[i + 1] / 255, px[i + 2] / 255);
   };
 }
-function heal() {
-  if (healMesh) { scene.remove(healMesh); healMesh.dispose?.(); healMesh = null; }
-  const boxes = masses.filter((m) => m.kind === "remove" && m.heal !== false);
-  if (!splat || !boxes.length) return;
+async function healVoid(vd) {
+  delete healNotes[vd.id];
+  if (!splat || vd.heal === false || !vd.boxes.length) return null;
   splat.updateMatrixWorld(true);
   const W = splat.matrixWorld, pk = new PackedSplats();
   let made = 0;
   // Colours: a splat's stored base colour is often darker than it looks (scans add view-dependent colour on top),
   // so read what the surface actually looks like from a render of this view.
   const seen = screenSampler();
+  job.last = performance.now(); job.longest = 0;
   const lum = (c) => 0.3 * c.r + 0.59 * c.g + 0.11 * c.b;
-  for (const m of boxes) {
-    const M = boxMatrix(m), Mi = M.clone().invert();
-    const hw = m.w / 2, hh = m.h / 2, hd = m.d / 2;
+  heal: {
+    // Work in one frame for the whole void: the first box's directions, centred on the box that just holds them all
+    // (for a single box that is the box itself). hw, hh, hd and m.w, m.h, m.d below are that holding box; what is
+    // inside or outside is always judged against the real boxes, through outside().
+    const M0 = boxMatrix(vd.boxes[0]), Mi0 = M0.clone().invert(), lo = new THREE.Vector3(Infinity, Infinity, Infinity), hi = lo.clone().negate();
+    const B = vd.boxes.map((b) => ({ Mb: boxMatrix(b), hw: b.w / 2, hh: b.h / 2, hd: b.d / 2 }));
+    for (const b of B) for (const sx of [-1, 1]) for (const sy of [-1, 1]) for (const sz of [-1, 1]) { const c = new THREE.Vector3(sx * b.hw, sy * b.hh, sz * b.hd).applyMatrix4(b.Mb).applyMatrix4(Mi0); lo.min(c); hi.max(c); }
+    const M = M0.clone().multiply(new THREE.Matrix4().makeTranslation((lo.x + hi.x) / 2, (lo.y + hi.y) / 2, (lo.z + hi.z) / 2)), Mi = M.clone().invert();
+    const hw = (hi.x - lo.x) / 2, hh = (hi.y - lo.y) / 2, hd = (hi.z - lo.z) / 2;
+    const m = { id: vd.id, w: hw * 2, h: hh * 2, d: hd * 2, unshadow: !!vd.unshadow };
+    for (const b of B) b.e = b.Mb.clone().invert().multiply(M).elements;
+    // How far a point (in the void's frame) is outside the boxes taken together; 0 or less is inside one of them.
+    // With under, a layer that deep below each box counts as inside too.
+    const outside = (q, under = 0) => {
+      let best = Infinity;
+      for (const b of B) {
+        const e = b.e, x = e[0] * q.x + e[4] * q.y + e[8] * q.z + e[12], y = e[1] * q.x + e[5] * q.y + e[9] * q.z + e[13], z = e[2] * q.x + e[6] * q.y + e[10] * q.z + e[14];
+        const dd = Math.max(Math.abs(x) - b.hw, y - b.hh, -b.hh - under - y, Math.abs(z) - b.hd);
+        if (dd < best) best = dd;
+      }
+      return best;
+    };
+    const one = B.length === 1 ? 1 : 0.5;   // several boxes: a side is "beyond the middle half", as the shape may be notched
     const baseMargin = Math.max(0.25, 0.35 * Math.min(Math.max(m.w, m.d), 3));
     const margin = Math.max(baseMargin, m.unshadow ? m.h * 1.6 : 0);   // wider when hunting its shadow
     const below = 0.25;   // also fill unscanned ground just under the box (what the removed thing stood on)
-    // ring of scan just outside the box (in the box's own frame), with colours
+    // ring of scan just outside the void (in the void's frame), with colours; earlier patches count as scan, so a
+    // second removal next to a healed one continues from the healed ground
     const ring = [], grain = [];
     const v = new THREE.Vector3(), vw = new THREE.Vector3();
     let gainS = 0, gainN = 0;
-    splat.packedSplats.forEachSplat((i, c, sc, q, op, col) => {
+    const take = (Wm, k) => (i, c, sc, q, op, col) => {
       if (op < 0.3) return;
-      vw.copy(c).applyMatrix4(W); v.copy(vw).applyMatrix4(Mi);
-      const ax = Math.abs(v.x), ay = Math.abs(v.y), az = Math.abs(v.z);
-      if (ax > hw + margin || ay > hh + margin || az > hd + margin) return;
-      if (ax < hw && ay < hh && az < hd) return;                       // inside: hidden, no use
+      vw.copy(c).applyMatrix4(Wm); v.copy(vw).applyMatrix4(Mi);
+      if (Math.abs(v.x) > hw + margin || Math.abs(v.y) > hh + margin || Math.abs(v.z) > hd + margin) return;
+      const dd = outside(v); if (dd > margin || dd < 0) return;         // too far out, or inside: hidden, no use
       const shown = seen(vw);
       if (shown && lum(col) > 0.05) { gainS += lum(shown) / lum(col); gainN++; }
       ring.push({ p: v.clone(), c: shown || col.clone(), raw: !shown });
-      if (grain.length < 4000) { const a = [sc.x, sc.y, sc.z].sort((p, q) => p - q); grain.push(a[1] * splat.scale.x); }
-    });
+      if (grain.length < 4000) { const a = [sc.x, sc.y, sc.z].sort((p, q) => p - q); grain.push(a[1] * k); }
+    };
+    splat.packedSplats.forEachSplat(take(W, splat.scale.x));
+    for (const hm of healMeshes.values()) { hm.updateMatrixWorld(true); hm.packedSplats?.forEachSplat(take(hm.matrixWorld, 1)); }
     // points off screen keep their base colour, brightened by how much brighter the on-screen ones look
     const gain = gainN > 20 ? THREE.MathUtils.clamp(gainS / gainN, 0.7, 2.2) : 1;
     for (const e of ring) if (e.raw) e.c.multiplyScalar(gain);
-    if (ring.length < 30) continue;
-    // find up to four flat surfaces in the ring (in box space), biggest first
+    await breathe("Healing: looking for the surfaces round the hole…");
+    if (ring.length < 30) break heal;
+    // find up to four flat surfaces in the ring (in the void's frame), biggest first
     let pts = ring.slice();
     const tol = Math.max(0.015, Math.min(0.05, baseMargin * 0.08));
     for (let k = 0; k < 4 && pts.length > 30; k++) {
       let best = null, bestN = 0;
       for (let it = 0; it < 220; it++) {
+        await breathe();
         const a = pts[(Math.random() * pts.length) | 0].p, b = pts[(Math.random() * pts.length) | 0].p, c = pts[(Math.random() * pts.length) | 0].p;
         const n = new THREE.Vector3().subVectors(b, a).cross(new THREE.Vector3().subVectors(c, a));
         if (n.lengthSq() < 1e-10) continue; n.normalize();
@@ -951,9 +1053,9 @@ function heal() {
       // left and right). A wall that just stops at the box is part of what you are removing: leave it.
       const side = { xp: 0, xn: 0, yp: 0, yn: 0, zp: 0, zn: 0 };
       for (const e of on) {
-        if (e.p.x > hw) side.xp++; if (e.p.x < -hw) side.xn++;
-        if (e.p.y > hh) side.yp++; if (e.p.y < -hh) side.yn++;
-        if (e.p.z > hd) side.zp++; if (e.p.z < -hd) side.zn++;
+        if (e.p.x > hw * one) side.xp++; if (e.p.x < -hw * one) side.xn++;
+        if (e.p.y > hh * one) side.yp++; if (e.p.y < -hh * one) side.yn++;
+        if (e.p.z > hd * one) side.zp++; if (e.p.z < -hd * one) side.zn++;
       }
       const min2 = Math.max(8, on.length * 0.05);
       if (!((side.xp > min2 && side.xn > min2) || (side.zp > min2 && side.zn > min2) || (side.yp > min2 && side.yn > min2))) continue;
@@ -968,14 +1070,16 @@ function heal() {
       if (m.unshadow && Math.abs(n.y) > 0.9) {
         const to2 = (P) => { const a = P.clone().sub(o); return [a.dot(u), a.dot(w2)]; };
         const samp = on.filter((e) => !e.raw).map((e) => { const [x, y] = to2(e.p); return { x, y, c: e.c, l: lum(e.c) }; });
-        const corners = []; for (const sx of [-1, 1]) for (const sy of [-1, 1]) for (const sz of [-1, 1]) corners.push(new THREE.Vector3(sx * hw, sy * hh, sz * hd));
-        const foot = hull2(corners.filter((c) => c.y < 0).map((c) => to2(c.clone().addScaledVector(n, best.d - n.dot(c)))));
+        const corners = [], low = [];   // every box's corners, in the void's frame
+        for (const b of B) { const toF = Mi.clone().multiply(b.Mb); for (const sx of [-1, 1]) for (const sy of [-1, 1]) for (const sz of [-1, 1]) { const c = new THREE.Vector3(sx * b.hw, sy * b.hh, sz * b.hd).applyMatrix4(toF); corners.push(c); if (sy < 0) low.push(c); } }
+        const foot = hull2(low.map((c) => to2(c.clone().addScaledVector(n, best.d - n.dot(c)))));
         const outside = samp.filter((e) => !inHull(foot, e.x, e.y));
         const ls = outside.map((e) => e.l).sort((a, b) => a - b);
         const lit = ls.length ? ls[Math.floor(ls.length * 0.6)] : 0;
         let bestSun = null, bestMean = Infinity, bestHull = null;
         const toBox = Mi.clone().setPosition(0, 0, 0);
         if (outside.length > 60) for (let el = 20; el <= 85; el += 5) for (let az = 0; az < 360; az += 10) {
+          await breathe("Healing: looking for its shadow…");
           const e = THREE.MathUtils.degToRad(el), a = THREE.MathUtils.degToRad(az);
           const sb = new THREE.Vector3(Math.cos(e) * Math.cos(a), Math.sin(e), Math.cos(e) * Math.sin(a)).applyMatrix4(toBox).normalize();
           const ns = n.dot(sb); if (ns < 0.1) continue;
@@ -997,7 +1101,7 @@ function heal() {
           const xs = bestHull.map((q) => q[0]), ys = bestHull.map((q) => q[1]);
           const qs = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), n.clone().transformDirection(M));
           let lifted = 0;
-          for (let x = Math.min(...xs); x <= Math.max(...xs); x += step) for (let y = Math.min(...ys); y <= Math.max(...ys); y += step) {
+          for (let x = Math.min(...xs); x <= Math.max(...xs); x += step) { await breathe("Healing: lifting its shadow…"); for (let y = Math.min(...ys); y <= Math.max(...ys); y += step) {
             const jx = x + (Math.random() - 0.5) * step * 0.5, jy = y + (Math.random() - 0.5) * step * 0.5;
             if (!inHull(bestHull, jx, jy) || inHull(foot, jx, jy)) continue;
             const wp = o.clone().addScaledVector(u, jx).addScaledVector(w2, jy).addScaledVector(n, 0.004).applyMatrix4(M);
@@ -1005,7 +1109,7 @@ function heal() {
             const f = THREE.MathUtils.smoothstep(edgeDist(bestHull, jx, jy), 0, feather);
             const col = new THREE.Color(Math.min(1, pix.r * gain[0]), Math.min(1, pix.g * gain[1]), Math.min(1, pix.b * gain[2]));
             pk.pushSplat(wp, scS, qs, 0.9 * f, col); made++; lifted++;
-          }
+          } }
           healNotes[m.id] = `Shadow lifted: sun about ${bestSun[0]}° high, ${Math.round((1 - bestMean / lit) * 100)}% darker than the ground round it.`;
         }
       }
@@ -1013,8 +1117,7 @@ function heal() {
       const cell = step * 4, buckets = new Map();
       // skip samples in the band right against the removed object: that is where its contact shadow is darkest
       const band = 0.12 * Math.max(m.w, m.d);
-      const outDist = (q) => Math.max(Math.abs(q.x) - hw, Math.abs(q.y) - hh, Math.abs(q.z) - hd);
-      const far = on.filter((e) => outDist(e.p) > band);
+      const far = on.filter((e) => outside(e.p) > band);
       // Only lit surface goes into the patch: anything in shade (often the side of the removed thing away from the light)
       // would carry its shade across and leave the patch in two tones. "Lit" is judged against this surface's own
       // brighter samples; darker ones are brightened up to that level, keeping their colour and texture.
@@ -1078,8 +1181,7 @@ function heal() {
       // material (hue) and lit brightness, so cobbles, soil and shade are passed over. Patch borders wander a little so
       // the result reads as soft blotches, not a grid.
       const toWorld = (x, y) => o.clone().addScaledVector(u, x).addScaledVector(w2, y).addScaledVector(n, heightAt(x, y)).applyMatrix4(M);
-      const nearBox = (x, y) => { const q = o.clone().addScaledVector(u, x).addScaledVector(w2, y);
-        return Math.max(Math.abs(q.x) - hw, q.y - hh, Math.abs(q.z) - hd, -hh - below - q.y) < feather + band; };
+      const nearBox = (x, y) => outside(o.clone().addScaledVector(u, x).addScaledVector(w2, y), below) < feather + band;
       const T = THREE.MathUtils.clamp(0.45 * Math.min(Math.max(m.w, m.d), 3), 0.2, 1.2);
       const reach = Math.hypot(hw, hd) + feather + band + T * 0.75;
       // Anything standing up off this surface (plants, a planter edge, a bollard) is mapped, so no clone source is taken
@@ -1098,6 +1200,7 @@ function heal() {
           for (let di = -1; di <= 1; di++) for (let dj = -1; dj <= 1; dj++) raised.add((bi + di) + "," + (bj + dj));
         });
       }
+      await breathe();
       const isRaised = (x, y) => raised.has(Math.floor(x / rq) + "," + Math.floor(y / rq));
       const tileOff = new Map();
       const offsetFor = (tx, ty) => {
@@ -1152,11 +1255,11 @@ function heal() {
       const gs = grain.slice().sort((a, b) => a - b), med = gs[gs.length >> 1] || step / 3;
       const dot = THREE.MathUtils.clamp(med * 1.6, 0.006, step);
       const sc = new THREE.Vector3(dot * 0.5, dot * 0.5, dot * 0.06);
-      for (let x = -R - feather; x <= R + feather; x += dot) for (let y = -R - feather; y <= R + feather; y += dot) {
+      for (let x = -R - feather; x <= R + feather; x += dot) { await breathe(`Healing: filling surface ${k + 1}… ${Math.round((x + R + feather) / (2 * (R + feather)) * 100)}%`); for (let y = -R - feather; y <= R + feather; y += dot) {
         const jx = x + (Math.random() - 0.5) * dot * 0.7, jy = y + (Math.random() - 0.5) * dot * 0.7;
         const pb = o.clone().addScaledVector(u, jx).addScaledVector(w2, jy);
         // how far outside the box this point is (0 or less: inside, or in the unscanned layer just under it)
-        const dOut = Math.max(Math.abs(pb.x) - hw, pb.y - hh, Math.abs(pb.z) - hd, -hh - below - pb.y);
+        const dOut = outside(pb, below);
         if (dOut > feather) continue;
         const t = dOut <= 0 ? 1 : 1 - dOut / feather, fade = t * t * (3 - 2 * t);
         // colour: cloned from the surface's main material nearby (see cloneColour), else the nearest lit sample
@@ -1178,41 +1281,45 @@ function heal() {
         pb.addScaledVector(n, heightAt(jx, jy) + 0.004);
         pk.pushSplat(pb.applyMatrix4(M), sc, qn, 0.95 * fade, col);
         made++;
-      }
+      } }
 
     }
   }
-  showSelected();
-  if (!made) return;
-  healMesh = new SplatMesh({ packedSplats: pk, editable: false, raycastable: false });
-  scene.add(healMesh);
+  if (!made) return null;
+  return new SplatMesh({ packedSplats: pk, editable: false, raycastable: false });
 }
 
-// keep one box-shaped hiding region per remove box (the preview too, so you see the scan vanish as you draw)
+// One box-shaped region per box: faint for boxes waiting (and the one being drawn), hidden for voids just made.
+// Nothing is faint in saved pictures or with the interface hidden: those show the scan as it stands.
 function syncCuts() {
-  for (const c of [...cutEdit.children]) cutEdit.remove(c);
-  const boxes = masses.filter((m) => m.kind === "remove");
-  if (preview && preview.kind === "remove") boxes.push(preview);
-  for (const m of boxes) {
-    const s = new SplatEditSdf({ type: SplatEditSdfType.BOX, opacity: 0, color: new THREE.Color(1, 1, 1) });
-    boxMatrix(m).decompose(s.position, s.quaternion, new THREE.Vector3());
-    s.scale.set(m.w / 2, m.h / 2, m.d / 2);
-    cutEdit.add(s);
+  const plain = speed.exporting || document.body.classList.contains("clean");
+  const dim = plain ? [] : masses.filter((m) => m.kind === "remove");
+  if (!plain && preview && preview.kind === "remove") dim.push(preview);
+  const cut = voids.filter((v) => hideNow.has(v.id)).flatMap((v) => v.boxes);
+  const sig = JSON.stringify([dim, cut]); if (sig === syncCuts.sig) return; syncCuts.sig = sig;
+  for (const [edit, boxes, opacity] of [[dimEdit, dim, 0.5], [cutEdit, cut, 0]]) {
+    for (const c of [...edit.children]) edit.remove(c);
+    for (const m of boxes) {
+      const s = new SplatEditSdf({ type: SplatEditSdfType.BOX, opacity, color: new THREE.Color(1, 1, 1) });
+      boxMatrix(m).decompose(s.position, s.quaternion, new THREE.Vector3());
+      s.scale.set(m.w / 2, m.h / 2, m.d / 2);
+      edit.add(s);
+    }
+    edit.visible = boxes.length > 0;
   }
-  cutEdit.visible = boxes.length > 0;
-  clearTimeout(syncCuts.t); syncCuts.t = setTimeout(applyDataCuts, 300);
 }
-// Shadows are drawn from the scan's raw data, which the hiding edit above doesn't touch, so a removed object would
-// still cast its shadow. So the splats inside remove boxes are also made fully transparent in the data itself, with
-// their original values kept so they come back when a box is moved or deleted.
+// The splats inside the voids are made fully transparent in the scan's own data, so they cast no shadow, are left out
+// of the thinned copy and are gone from anything saved; their original values are kept so Undo can bring them back.
 const cutSaved = new Map();
 function applyDataCuts() {
   if (!splat?.packedSplats?.packedArray) return;
-  const ps = splat.packedSplats, arr = ps.packedArray;
+  const ps = splat.packedSplats, arr = ps.packedArray, had = cutSaved.size > 0;
   for (const [i, w] of cutSaved) arr[i * 4] = w;
   cutSaved.clear();
-  const boxes = masses.filter((m) => m.kind === "remove").map((m) => ({ Mi: boxMatrix(m).invert(), hw: m.w / 2, hh: m.h / 2, hd: m.d / 2 }));
+  const boxes = voids.flatMap((v) => v.boxes).map((m) => ({ Mi: boxMatrix(m).invert(), hw: m.w / 2, hh: m.h / 2, hd: m.d / 2 }));
+  if (!boxes.length && !had) return;                       // nothing removed before or now: leave the scan alone
   if (boxes.length) {
+    splat.updateMatrixWorld(true);
     const W = splat.matrixWorld, v = new THREE.Vector3(), q = new THREE.Vector3();
     ps.forEachSplat((i, c) => {
       v.copy(c).applyMatrix4(W);
@@ -1233,8 +1340,6 @@ function showSelected() {
   const rm = m.kind === "remove";
   $("selTitle").textContent = rm ? "Remove box" : "Mass";
   $("roofRows").classList.toggle("hidden", rm);
-  $("healRow").classList.toggle("hidden", !rm); $("mHeal").checked = m.heal !== false;
-  $("shadowRow").classList.toggle("hidden", !rm); $("mShadow").checked = !!m.unshadow;
   const f = (v) => +v.toFixed(3);
   const mmv = (v) => Math.round(v * 1000);   // shown in millimetres
   $("mW").value = mmv(m.w); $("mD").value = mmv(m.d); $("mH").value = mmv(m.h); $("mB").value = mmv(m.base);
@@ -1246,7 +1351,7 @@ function showSelected() {
   $("roofRows").classList.toggle("hidden", rm || !!m.poly);
   const area = m.poly ? polyArea(m.poly) : m.w * m.d;
   const ridgeH = m.roof === "flat" ? m.h : m.h + (m.roof === "mono" ? (m.ridge === "w" ? m.d : m.w) : (m.ridge === "w" ? m.d : m.w) / 2) * Math.tan(THREE.MathUtils.degToRad(m.pitch));
-  $("mInfo").textContent = rm ? (m.unshadow && healNotes[m.id] ? healNotes[m.id] : "Splats inside this box are hidden.") + (m.tilt ? " Tilted." : "") : `Footprint ${area.toFixed(1)} m² · ridge ${ridgeH.toFixed(2)} m`;
+  $("mInfo").textContent = rm ? "Waiting: nothing is removed until you press Process." + (m.tilt ? " Tilted." : "") : `Footprint ${area.toFixed(1)} m² · ridge ${ridgeH.toFixed(2)} m`;
 }
 const fields = { mW: "w", mD: "d", mH: "h", mB: "base", mP: "pitch" };
 for (const id in fields) $(id).onchange = (e) => {
@@ -1258,8 +1363,38 @@ for (const id in fields) $(id).onchange = (e) => {
   m[key] = nv; rebuild();
 };
 $("mR").onchange = (e) => { const m = byId(selected); if (!m) return; pushHistory(); m.rot = THREE.MathUtils.degToRad(+e.target.value); rebuild(); };
-$("mShadow").onchange = (e) => { const m = byId(selected); if (!m) return; pushHistory(); m.unshadow = e.target.checked; if (m.unshadow) m.heal = true; rebuild(); };
-$("mHeal").onchange = (e) => { const m = byId(selected); if (!m) return; pushHistory(); m.heal = e.target.checked; rebuild(); };
+// ---- The Remove panel (top right): the boxes waiting, and the one button that processes them all
+const waiting = () => masses.filter((m) => m.kind === "remove");
+function showRemove() {
+  const n = waiting().length, drawing = mode === "remove", open = n > 0 || drawing;
+  $("rmBox").classList.toggle("hidden", !open);
+  if (open) {
+    $("rmCount").textContent = n === 0 ? "No boxes yet" : n === 1 ? "1 box" : `${n} boxes, removed as one shape`;
+    $("rmHelp").textContent = drawing ? (n ? "Draw the next box. " : "Draw a box round what should go. ") + "Splats inside show faint; nothing is removed until you press Process."
+      : "Splats inside the boxes show faint. Drag a box's faces to adjust it, add more boxes until the whole thing is covered, then press Process.";
+    $("rmAdd").textContent = drawing ? "Drawing a box…" : n ? "Add another box" : "Draw a box";
+    $("rmAdd").classList.toggle("on", drawing);
+    $("rmGo").disabled = !n; $("rmCancel").textContent = n ? "Cancel" : "Close";
+  }
+  // stack the cards down the right-hand side
+  let top = 50;
+  for (const id of ["rmBox", "selBox", "popBulge"]) { const c = $(id); if (c.classList.contains("hidden")) continue; c.style.top = top + "px"; top += c.offsetHeight + 8; }
+}
+function processRemove() {
+  const boxes = waiting(); if (!boxes.length) return;
+  pushHistory();
+  masses = masses.filter((m) => m.kind !== "remove");
+  voids.push({ id: nextId++, boxes, heal: $("rmHeal").checked, unshadow: $("rmHeal").checked && $("rmShadow").checked });
+  if (splat) busy("Removing…", true);                       // (taken down again by healPending)
+  selected = null;
+  try { setMode("select", true); } catch (e) { busy(); throw e; }
+  if (!splat) updateHud("Removed. Load a scan to see it."); updatePrompt();
+}
+$("rmAdd").onclick = () => setMode("remove");
+$("rmGo").onclick = processRemove;
+$("rmCancel").onclick = () => { if (waiting().length) { pushHistory(); masses = masses.filter((m) => m.kind !== "remove"); selected = null; } setMode("select", true); };
+$("rmShadow").onchange = (e) => { if (e.target.checked) $("rmHeal").checked = true; };
+$("rmHeal").onchange = (e) => { if (!e.target.checked) $("rmShadow").checked = false; };
 $("mMat").onchange = (e) => { const m = byId(selected); if (!m) return; pushHistory(); m.mat = e.target.value; delete m.texSize; rebuild(); updatePrompt(); };
 $("mRoofMat").onchange = (e) => { const m = byId(selected); if (!m) return; pushHistory(); m.roofMat = e.target.value || undefined; rebuild(); updatePrompt(); };
 $("mColor").oninput = (e) => { const m = byId(selected); if (!m) return; m.colour = e.target.value; rebuild(); };
@@ -1287,7 +1422,7 @@ $("bUndo").onclick = () => undo();
 // ---------- Modes and pointer ----------
 let mode = "select", drawPts = [], preview = null, drag = null, measurePts = [], levelPts = [];
 const keys = { ctrl: false, shift: false };
-function setMode(m) {
+function setMode(m, keepDock) {
   mode = m; drawPts = []; preview = null; measurePts = []; levelPts = []; clearMarkers(); faceSel = []; lineA = null; poly = null; vcb = ""; lockDir = null; hideRubber(); polyGuideClear();
   const sculpting = m === "bulge" || m === "flatten";
   $("popBulge").classList.toggle("hidden", !sculpting);
@@ -1301,7 +1436,7 @@ function setMode(m) {
   brushRing.visible = false; srcMark.visible = m === "clone" && !!paint.src;
   document.querySelectorAll("[data-mode]").forEach((b) => b.classList.toggle("on", b.dataset.mode === m));
   const mb = document.querySelector(`.tool[data-mode="${m}"]`);
-  if (mb?.dataset.dock && mb.dataset.dock !== document.body.dataset.dock) setDock(mb.dataset.dock, true);
+  if (!keepDock && mb?.dataset.dock && mb.dataset.dock !== document.body.dataset.dock) setDock(mb.dataset.dock, true);
   rebuild(); updateHud();
 }
 // The bottom dock shows either the scan tools (import, remove, clone) or the modelling tools (select and push/pull,
@@ -1967,7 +2102,6 @@ const drawKind = () => (mode === "remove" ? "remove" : "mass");
 function finishMass(m) {
   if (!m.tilt) delete m.tilt;
   if (m.kind === "remove" && !m.tilt && Math.abs(m.base - groundY) < 0.05) { m.base = groundY - 0.03; m.h += 0.03; }
-  if (m.kind === "remove" && m.heal === undefined) m.heal = true;
   return m;
 }
 function drawClick(forced) {
@@ -1982,7 +2116,9 @@ function drawClick(forced) {
     } else {
       pushHistory();
       const m = finishMass({ ...preview, id: nextId++ });
-      masses.push(m); preview = null; drawPts = []; clearMarkers(); select(m.id);
+      masses.push(m); preview = null; drawPts = []; clearMarkers();
+      if (m.kind === "remove") { selected = m.id; setMode("select", true); return; }   // adjust it, or add another from the Remove panel
+      select(m.id);
     }
     updateHud(); return;
   }
@@ -1997,7 +2133,9 @@ function drawClick(forced) {
   } else {
     pushHistory();
     const m = finishMass({ ...preview, id: nextId++ });
-    masses.push(m); preview = null; drawPts = []; clearMarkers(); select(m.id);
+    masses.push(m); preview = null; drawPts = []; clearMarkers();
+    if (m.kind === "remove") { selected = m.id; setMode("select", true); return; }   // adjust it, or add another from the Remove panel
+    select(m.id);
   }
   updateHud();
 }
@@ -2014,6 +2152,7 @@ $("bCal").onclick = () => {
 };
 
 addEventListener("keydown", (e) => {
+  if (job.block) { e.preventDefault(); return; }
   keys.ctrl = e.ctrlKey || e.metaKey; keys.shift = e.shiftKey;
   // typing in a text or number box, or choosing from a list, isn't a shortcut; ticking a box shouldn't block them
   if (e.target.matches("input[type=number],input[type=text],textarea,select")) return;
@@ -2058,7 +2197,6 @@ function shot(name, showMass, then, tries = 0) {
     setTimeout(() => shot(name, showMass, then, tries + 1), 100); return;
   }
   if (tries >= 3) updateHud();
-  speed.exporting = false;
   const vis = [massGroup.visible, grid.visible, markers.visible], op = matMass.opacity;
   const gv = guides.visible, rv = removeGroup.visible; guides.visible = false; removeGroup.visible = false;
   massGroup.visible = showMass; grid.visible = false; markers.visible = false;
@@ -2081,6 +2219,7 @@ function shot(name, showMass, then, tries = 0) {
   [massGroup.visible, grid.visible, markers.visible] = vis; setOpacity(op); guides.visible = gv; removeGroup.visible = rv;
   if (sel != null) { selected = sel; rebuild(); }
   renderer.render(scene, camera);   // put the ordinary view straight back (the drawing surface was resized)
+  speed.exporting = false; syncCuts();
   const a = document.createElement("a"); a.href = url; a.download = name; a.click();
   then?.();
 }
@@ -2098,7 +2237,7 @@ Produce a photorealistic version of Image 1 with the proposal built exactly wher
 
 Proposal materials: ${(() => { const used = [...new Set(masses.filter((m) => m.kind !== "remove").flatMap((m) => [m.mat, m.roofMat]).filter((k) => k && k !== "white").map((k) => MATS[k].name.toLowerCase()))]; return used.length ? used.join(", ") : $("mats").value; })()}.
 
-Keep everything else in Image 1 unchanged: the existing buildings, trees, ground and sky.${masses.some((m) => m.kind === "remove") ? " Gaps where parts of the scene have been cleared are demolished: fill them naturally with ground and background, not with the old structure." : ""} Natural overcast daylight, eye-level architectural photograph, no people.
+Keep everything else in Image 1 unchanged: the existing buildings, trees, ground and sky.${voids.length ? " Gaps where parts of the scene have been cleared are demolished: fill them naturally with ground and background, not with the old structure." : ""} Natural overcast daylight, eye-level architectural photograph, no people.
 
 (If you also have a site photo from the same spot, attach it as Image 3 and ask for the result to match its lighting and detail.)`;
 }
@@ -2114,7 +2253,7 @@ function applySplatState(s) {
   splat.position.fromArray(s.position); splat.quaternion.fromArray(s.quaternion); splat.scale.setScalar(s.scale);
 }
 $("bSave").onclick = () => {
-  const data = { app: "MassSplat", version: 1, level, groundY, splat: splatState(), masses, nextId, paint: paint.strokes,
+  const data = { app: "MassSplat", version: 1, level, groundY, splat: splatState(), masses, voids, nextId, paint: paint.strokes,
     camera: { position: camera.position.toArray(), target: controls.target.toArray(), fov: camera.fov } };
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 1)], { type: "application/json" }));
@@ -2125,7 +2264,7 @@ $("projFile").onchange = (e) => e.target.files[0] && openProject(e.target.files[
 async function openProject(file) {
   const d = JSON.parse(await file.text());
   paint.strokes = d.paint || []; rebuildPaint();
-  masses = d.masses || []; nextId = d.nextId || masses.length + 1; groundY = d.groundY ?? d.level ?? 0; setLevel(d.level || 0);
+  masses = d.masses || []; voids = d.voids || []; nextId = d.nextId || masses.length + 1; groundY = d.groundY ?? d.level ?? 0; setLevel(d.level || 0);
   if (d.camera) {
     camera.position.fromArray(d.camera.position); controls.target.fromArray(d.camera.target);
     camera.fov = d.camera.fov; $("fov").value = d.camera.fov; camera.updateProjectionMatrix();
@@ -2337,7 +2476,7 @@ for (const b of document.querySelectorAll("[data-pop]")) b.onclick = () => {
 let cleanState = null;
 function toggleClean() {
   const on = !document.body.classList.contains("clean");
-  document.body.classList.toggle("clean", on);
+  document.body.classList.toggle("clean", on); syncCuts();
   if (on) { cleanState = [grid.visible, guides.visible, markers.visible, removeGroup.visible]; grid.visible = guides.visible = markers.visible = removeGroup.visible = false; }
   else if (cleanState) [grid.visible, guides.visible, markers.visible, removeGroup.visible] = cleanState;
 }
@@ -2394,7 +2533,7 @@ $("wDone").onclick = wizClose;
 $("bWiz").onclick = () => (wiz.open && !$("wiz").classList.contains("hidden") ? wizClose() : wizGo(splat ? 1 : 0));
 
 // handle for scripting and tests in the browser console
-window.MassSplat = { THREE, camera, controls, scene, spark, speed, lod, perf: perfText, fullOnScreen, pickAt: (x, y) => { setRay({ clientX: x, clientY: y }); return pickSplat(); }, fitSurface, findUp, get splat() { return splat; }, get masses() { return masses; }, get groundY() { return groundY; }, get poly() { return poly; }, writeSplat: (...a) => writeSplat(...a), get vcb() { return vcb; }, get level() { return level; }, get work() { return work; }, get wizStep() { return wiz.step; }, healNotes, paint, sampler: () => screenSampler(),
+window.MassSplat = { THREE, camera, controls, scene, spark, speed, lod, perf: perfText, fullOnScreen, pickAt: (x, y) => { setRay({ clientX: x, clientY: y }); return pickSplat(); }, fitSurface, findUp, get splat() { return splat; }, get masses() { return masses; }, get voids() { return voids; }, healMeshes, processRemove, job, get removal() { return { waiting: waiting().length, voids: voids.length, cut: cutSaved.size, healed: healMeshes.size, faint: dimEdit.children.length, hiding: cutEdit.children.length }; }, get groundY() { return groundY; }, get poly() { return poly; }, writeSplat: (...a) => writeSplat(...a), get vcb() { return vcb; }, get level() { return level; }, get work() { return work; }, get wizStep() { return wiz.step; }, healNotes, paint, sampler: () => screenSampler(),
   addMass(m) { pushHistory(); const n = { roof: "flat", pitch: 40, ridge: "w", kind: "mass", ...m, id: nextId++ }; masses.push(n); rebuild(); return n.id; },
   setMat(id, mat) { const m = byId(id); if (m) { m.mat = mat; rebuild(); updatePrompt(); } }, MATS };
 wizGo(0);
