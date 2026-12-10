@@ -112,10 +112,14 @@ async function loadSplat(file) {
   const bytes = new Uint8Array(await file.arrayBuffer());
   splatName = file.name;
   splat = new SplatMesh({ fileBytes: bytes, fileName: file.name, raycastable: true });
-  // Trained PLY/SPLAT files usually come y-down (upside down here); Niantic/Scaniverse SPZ files come y-up.
-  if (!/\.spz$/i.test(file.name)) splat.quaternion.set(1, 0, 0, 0);
+  // The file type's usual way up: trained PLY/SPLAT files mostly come y-down (upside down here), Niantic/Scaniverse
+  // SPZ files y-up. It is only a first guess: plenty of files are z-up or sit at whatever angle the capture gave
+  // them, so once the scan is read standUp() looks for its ground and stands it on that.
+  fileQuat.set(0, 0, 0, 1); if (!/\.spz$/i.test(file.name)) fileQuat.set(1, 0, 0, 0);
+  splat.quaternion.copy(fileQuat);
   scene.add(splat);
   try { await splat.initialized; } catch (e) { $("splatInfo").textContent = "Could not read that file: " + e.message; return; }
+  wiz.flipped = false; wiz.auto = !pendingSplatState && standUp();
   try {
     if (!sshadow) sshadow = new SparkShadow({ renderer, light: sun, alphaThreshold: 0.35 });
     splat.castShadow = $("scanShadows").checked; splat.receiveShadow = true; sshadow.add(splat);
@@ -126,6 +130,18 @@ async function loadSplat(file) {
   resetSliders();
   if (pendingSplatState) { applySplatState(pendingSplatState); pendingSplatState = null; wizGo(5); }
   else { frameSplat(); wizGo(1); }
+}
+// Stand the scan on its own ground (see findUp). Turns it the least it can from the file type's usual way up, so a
+// scan that was already right barely moves. False, and nothing changed, when no ground could be made out.
+const fileQuat = new THREE.Quaternion();
+function standUp() {
+  const n = splat.packedSplats?.numSplats ?? 0, step = Math.max(1, Math.floor(n / 30000)), P = [];
+  try { splat.packedSplats.forEachSplat((i, c, sc, q, op) => { if (i % step === 0 && op > 0.2) P.push(c.x, c.y, c.z); }); } catch (e) { return false; }
+  const hint = UP.clone().applyQuaternion(fileQuat.clone().invert());
+  const found = findUp(P, [hint.x, hint.y, hint.z]); if (!found) return false;
+  const up = new THREE.Vector3().fromArray(found.up).applyQuaternion(fileQuat);
+  splat.quaternion.copy(new THREE.Quaternion().setFromUnitVectors(up, UP).multiply(fileQuat));
+  return true;
 }
 function frameSplat() {
   // Frame the dense middle of the capture, not its far-off splats: Niantic and similar captures wrap the scene
@@ -163,6 +179,12 @@ function rotateAbout(obj, axis, angle, pivot) {
   obj.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(axis, angle));
 }
 $("wFlip").onclick = () => { if (splat) { rotateAbout(splat, new THREE.Vector3(1, 0, 0), Math.PI, controls.target.clone()); wiz.flipped = !wiz.flipped; } };
+$("wTipX").onclick = () => splat && rotateAbout(splat, new THREE.Vector3(1, 0, 0), Math.PI / 2, controls.target.clone());
+$("wTipZ").onclick = () => splat && rotateAbout(splat, new THREE.Vector3(0, 0, 1), Math.PI / 2, controls.target.clone());
+$("wAsFile").onclick = () => {   // undo standUp(): back to the file type's usual way up
+  if (!splat) return;
+  splat.position.set(0, 0, 0); splat.quaternion.copy(fileQuat); wiz.auto = wiz.flipped = false; resetSliders(); frameSplat(); wizGo(1);
+};
 const sliders = { rotY: [UP], tiltX: [new THREE.Vector3(1, 0, 0)], tiltZ: [new THREE.Vector3(0, 0, 1)] };
 for (const id in sliders) {
   sliders[id].last = 0;
@@ -216,6 +238,99 @@ function eigSym3(a) {
     }
   }
   return { vals: [A[0][0], A[1][1], A[2][2]], V };
+}
+// Which way is up in a scan, from the scan alone. P is a flat list of splat centres (x, y, z, ...) in the scan's own
+// frame; hint is the way up its file type suggests. It finds the big flat surfaces in the dense middle of the scan,
+// then picks the ground from them: the one that holds a lot of splats, has the rest of the scan standing on one side
+// of it, and across which the scan is thin (a site is wider than it is tall, so it is thin measured up from the
+// ground and deep measured out from a wall), and with the far-off background (sky, distant trees) all on the same
+// side of it as the scan (nothing far away shows from under the ground, but plenty shows past a wall). A surface
+// that agrees with the file type counts for more. Walls are then used as plumb lines, so a sloping lawn does not tip
+// the building. Returns { up, share, ... } or null when nothing flat enough is found. The same file always gives
+// the same answer.
+function findUp(P, hint = [0, 1, 0]) {
+  const N = Math.floor(P.length / 3); if (N < 600) return null;
+  const med = (k) => { const a = new Float64Array(N); for (let i = 0; i < N; i++) a[i] = P[i * 3 + k]; a.sort(); return a[N >> 1]; };
+  const m = [med(0), med(1), med(2)], d = new Float64Array(N);
+  for (let i = 0; i < N; i++) d[i] = Math.hypot(P[i * 3] - m[0], P[i * 3 + 1] - m[1], P[i * 3 + 2] - m[2]);
+  const R = d.slice().sort()[Math.floor(N * 0.75)]; if (!(R > 0)) return null;     // drop the far-off background
+  const keep = []; for (let i = 0; i < N; i++) if (d[i] <= R) keep.push(i);
+  const skip = Math.max(1, Math.floor(keep.length / 8000)), C = [];
+  for (let k = 0; k < keep.length; k += skip) { const i = keep[k] * 3; C.push(P[i] - m[0], P[i + 1] - m[1], P[i + 2] - m[2]); }
+  const M = C.length / 3, tol = R * 0.012, used = new Uint8Array(M);
+  const far = [], fskip = Math.max(1, Math.floor((N - keep.length) / 3000));       // a sample of the background
+  for (let i = 0, k = 0; i < N; i++) if (d[i] > R && k++ % fskip === 0) far.push(P[i * 3] - m[0], P[i * 3 + 1] - m[1], P[i * 3 + 2] - m[2]);
+  let seed = 20240607; const rnd = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296;
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], unit = (a) => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+  const height = (n, o, i) => n[0] * C[i * 3] + n[1] * C[i * 3 + 1] + n[2] * C[i * 3 + 2] - o;
+  const planes = [];
+  for (let round = 0; round < 7; round++) {
+    const free = []; for (let i = 0; i < M; i++) if (!used[i]) free.push(i);
+    if (free.length < 300) break;
+    // try planes through a splat and two of its neighbours (neighbours are far likelier to share a surface)
+    let best = null;
+    for (let it = 0; it < 900; it++) {
+      const a = free[Math.floor(rnd() * free.length)] * 3; let b = -1, c = -1, db = Infinity, dc = Infinity;
+      for (let k = 0; k < 24; k++) {
+        const j = free[Math.floor(rnd() * free.length)] * 3, dj = Math.hypot(C[j] - C[a], C[j + 1] - C[a + 1], C[j + 2] - C[a + 2]);
+        if (dj < tol * 6) continue;
+        if (dj < db) { c = b; dc = db; b = j; db = dj; } else if (dj < dc) { c = j; dc = dj; }
+      }
+      if (c < 0) continue;
+      const ux = C[b] - C[a], uy = C[b + 1] - C[a + 1], uz = C[b + 2] - C[a + 2], vx = C[c] - C[a], vy = C[c + 1] - C[a + 1], vz = C[c + 2] - C[a + 2];
+      let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx; const L = Math.hypot(nx, ny, nz);
+      if (L < db * dc * 0.3) continue;                                  // the three are too close to one line
+      nx /= L; ny /= L; nz /= L; const o = nx * C[a] + ny * C[a + 1] + nz * C[a + 2];
+      let cnt = 0; for (const i of free) if (Math.abs(nx * C[i * 3] + ny * C[i * 3 + 1] + nz * C[i * 3 + 2] - o) < tol) cnt++;
+      if (!best || cnt > best.cnt) best = { cnt, n: [nx, ny, nz], o };
+    }
+    if (!best || best.cnt < M * 0.015) break;
+    // tidy the fit: least squares through the splats on it, twice
+    let { n, o } = best, on = [];
+    for (let pass = 0; pass < 2; pass++) {
+      on = free.filter((i) => Math.abs(height(n, o, i)) < tol);
+      if (on.length < 20) break;
+      const c = [0, 0, 0]; for (const i of on) for (let k = 0; k < 3; k++) c[k] += C[i * 3 + k] / on.length;
+      const A = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+      for (const i of on) for (let p = 0; p < 3; p++) for (let q = 0; q < 3; q++) A[p][q] += (C[i * 3 + p] - c[p]) * (C[i * 3 + q] - c[q]);
+      const e = eigSym3(A), k = e.vals.indexOf(Math.min(...e.vals));
+      n = [e.V[0][k], e.V[1][k], e.V[2][k]]; o = dot(n, c);
+    }
+    for (const i of on) used[i] = 1;
+    // how deep the middle of the scan is across this surface, and which side of it the rest stands on
+    let mean = 0, sq = 0, above = 0, below = 0;
+    for (let i = 0; i < M; i++) { const h = height(n, o, i); mean += h / M; sq += h * h / M; if (h > 3 * tol) above++; else if (h < -3 * tol) below++; }
+    const depth = Math.sqrt(Math.max(1e-12, sq - mean * mean)) / R, off = (above + below) / M, sided = Math.max(above, below) / Math.max(1, above + below);
+    // the background: counted only where it is clearly off the surface (more than about 6 degrees above or below it)
+    let fa = 0, fb = 0;
+    for (let i = 0; i < far.length; i += 3) { const h = n[0] * far[i] + n[1] * far[i + 1] + n[2] * far[i + 2] - o, r = Math.hypot(far[i], far[i + 1], far[i + 2]) * 0.1; if (h > r) fa++; else if (h < -r) fb++; }
+    const farSeen = fa + fb >= far.length / 3 * 0.2 && fa + fb >= 40;
+    const sign = off > 0.1 && sided > 0.6 ? (above >= below ? 1 : -1) : farSeen && Math.max(fa, fb) > 0.65 * (fa + fb) ? (fa >= fb ? 1 : -1) : (dot(n, hint) >= 0 ? 1 : -1);
+    planes.push({ n, up: n.map((v) => v * sign), share: on.length / M, depth, sided, off, farUp: farSeen ? (sign > 0 ? fa : fb) / (fa + fb) : null });
+  }
+  if (!planes.length) return null;
+  for (const p of planes) {
+    // floor and ceiling, or the two sides of a slab: the file type says which is the top
+    const twin = planes.find((q) => q !== p && Math.abs(dot(q.n, p.n)) > 0.96 && dot(q.up, p.up) < 0 && q.share > p.share * 0.4);
+    if (twin && Math.abs(dot(p.n, hint)) > 0.5 && dot(p.up, hint) < 0) { p.up = p.up.map((v) => -v); if (p.farUp !== null) p.farUp = 1 - p.farUp; }
+    const agree = Math.max(0, dot(p.up, hint)), oneSide = p.off > 0.1 ? Math.max(0.1, 2 * p.sided - 1) : 1;
+    const sky = p.farUp === null ? 1 : ((0.2 + p.farUp) / 0.7) ** 2;
+    p.score = Math.sqrt(p.share) * oneSide * sky / Math.max(0.02, p.depth) * (1 + agree ** 6);   // root of the share: a busy brick wall holds more splats than a plain lawn of the same size
+  }
+  const ground = planes.filter((p) => p.share >= 0.04).sort((p, q) => q.score - p.score)[0]; if (!ground) return null;
+  // plumb lines: surfaces standing within 15 degrees of upright on the ground are taken as walls, and up is square to them
+  let up = ground.up; const walls = planes.filter((p) => p !== ground && Math.abs(dot(p.n, ground.up)) < 0.26).sort((p, q) => q.share - p.share);
+  if (walls.length) {
+    // the direction most nearly square to all of them, bigger walls counting for more
+    const A = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+    for (const w of walls) for (let p = 0; p < 3; p++) for (let q = 0; q < 3; q++) A[p][q] += w.share * w.n[p] * w.n[q];
+    const e = eigSym3(A), order = [0, 1, 2].sort((p, q) => e.vals[p] - e.vals[q]), w1 = walls[0].n;
+    let v = e.vals[order[1]] > 0.2 * e.vals[order[2]] ? [e.V[0][order[0]], e.V[1][order[0]], e.V[2][order[0]]]   // walls facing two ways or more
+      : up.map((x, k) => x - dot(up, w1) * w1[k]);                                                               // walls all facing one way
+    v = unit(v); if (dot(v, up) < 0) v = v.map((x) => -x);
+    if (dot(v, up) > 0.966) up = v;
+  }
+  return { up, share: ground.share, ground, walls: walls.length, planes };
 }
 // Fit a plane through the scan around a picked point and say whether it is horizontal, vertical or sloped.
 // Grow the sample area from small and stop at the first size that gives a clean, flat fit. That keeps the fit on the
@@ -2228,7 +2343,7 @@ function toggleClean() {
 }
 $("bHide").onclick = toggleClean;
 
-const wiz = { step: 0, flipped: false, level: false, ground: false, scale: null, open: true };
+const wiz = { step: 0, flipped: false, auto: false, level: false, ground: false, scale: null, open: true };
 const wizModes = { 2: "level3", 3: "ground", 4: "measure" };
 function wizGo(i) {
   wiz.step = Math.max(0, Math.min(5, i)); wiz.open = true;
@@ -2237,12 +2352,16 @@ function wizGo(i) {
   document.querySelectorAll("#wiz .dots i").forEach((d, k) => d.classList.toggle("on", k <= wiz.step));
   $("wiz").querySelector("[data-wiz=back]").classList.toggle("hidden", wiz.step <= 1);
   $("wiz").querySelector("[data-wiz=skip]").classList.toggle("hidden", wiz.step === 0 || wiz.step === 5);
+  if (wiz.step === 1) {
+    $("wUpNote").textContent = wiz.auto ? "MassSplat found the ground in the scan and stood it on that. The ground should be at the bottom." : "The ground should be at the bottom.";
+    $("wAsFile").classList.toggle("hidden", !wiz.auto);
+  }
   if (wiz.step === 2) $("wLevelCount").textContent = "0 / 3";
   setMode(wizModes[wiz.step] || "select");
   if (wiz.step === 5) {
     const chip = (ok, t) => `<span class="chip${ok ? " ok" : ""}">${t}</span>`;
     $("wSummary").innerHTML = chip(true, wiz.flipped ? "Flipped upright" : "Upright") +
-      chip(wiz.level, wiz.level ? "Levelled" : "Not levelled") + chip(wiz.ground, wiz.ground ? "Ground set" : "Ground not set") +
+      chip(wiz.level || wiz.auto, wiz.level ? "Levelled" : wiz.auto ? "Levelled from the scan" : "Not levelled") + chip(wiz.ground, wiz.ground ? "Ground set" : "Ground not set") +
       chip(!!wiz.scale, wiz.scale ? "Scaled ×" + wiz.scale.toFixed(3) : "Not scaled");
   }
 }
@@ -2275,7 +2394,7 @@ $("wDone").onclick = wizClose;
 $("bWiz").onclick = () => (wiz.open && !$("wiz").classList.contains("hidden") ? wizClose() : wizGo(splat ? 1 : 0));
 
 // handle for scripting and tests in the browser console
-window.MassSplat = { THREE, camera, controls, scene, spark, speed, lod, perf: perfText, fullOnScreen, pickAt: (x, y) => { setRay({ clientX: x, clientY: y }); return pickSplat(); }, fitSurface, get splat() { return splat; }, get masses() { return masses; }, get groundY() { return groundY; }, get poly() { return poly; }, writeSplat: (...a) => writeSplat(...a), get vcb() { return vcb; }, get level() { return level; }, get work() { return work; }, get wizStep() { return wiz.step; }, healNotes, paint, sampler: () => screenSampler(),
+window.MassSplat = { THREE, camera, controls, scene, spark, speed, lod, perf: perfText, fullOnScreen, pickAt: (x, y) => { setRay({ clientX: x, clientY: y }); return pickSplat(); }, fitSurface, findUp, get splat() { return splat; }, get masses() { return masses; }, get groundY() { return groundY; }, get poly() { return poly; }, writeSplat: (...a) => writeSplat(...a), get vcb() { return vcb; }, get level() { return level; }, get work() { return work; }, get wizStep() { return wiz.step; }, healNotes, paint, sampler: () => screenSampler(),
   addMass(m) { pushHistory(); const n = { roof: "flat", pitch: 40, ridge: "w", kind: "mass", ...m, id: nextId++ }; masses.push(n); rebuild(); return n.id; },
   setMat(id, mat) { const m = byId(id); if (m) { m.mat = mat; rebuild(); updatePrompt(); } }, MATS };
 wizGo(0);

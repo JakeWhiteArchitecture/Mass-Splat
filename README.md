@@ -12,7 +12,8 @@ Built by Jake White Architecture.
 
 **Bring in the site**
 - Opens `.ply`, `.spz`, `.splat` and `.ksplat` Gaussian splats (for example, a phone capture from Niantic Scaniverse, Polycam or Luma).
-- An import wizard walks you through five steps: open the capture, flip it the right way up, level it from three ground points, set the ground (level 0), and set the scale from something of known length (a door, a wall, a gate).
+- An import wizard walks you through five steps: open the capture, check it is the right way up, level it from three ground points, set the ground (level 0), and set the scale from something of known length (a door, a wall, a gate).
+- **Which way is up.** Splat files do not agree on this: some are y-down, some y-up, some z-up, and many sit at whatever angle the capture gave them. On opening, MassSplat looks for the ground in the scan itself and stands the scan on it, using the walls as plumb lines so a sloping lawn does not tip the building. If it picks wrong, the wizard has **Flip it**, **Tip 90°** and **Roll 90°**, and a link to go back to the file type's usual way up.
 - **Level of detail:** the scan is drawn through Spark's level of detail (a thinned-out copy of the scan). Splats too small to see from where the camera is are merged, and the scan is held to a million splats on screen. The limit is "Most splats on screen" in Settings.
   - If the view is still slow to draw, it gets lighter again while it is moving (fewer pixels and fewer splats) and comes back when it stops. On a very heavy scan, anything you do with the mouse or keys counts as moving.
   - Saved pictures always show the whole scan. So does the view just after an edit to the scan, until the thinned copy has caught up.
@@ -98,6 +99,7 @@ It can also be hosted on GitHub Pages as it is: turn on Pages for the `main` bra
 - Footprints drawn with the line tool have flat roofs only.
 - The line tool splits rectangular masses only, along a line parallel to an edge.
 - Upright splits need a flat-roofed mass. Tilted masses cannot be split yet.
+- Finding the ground on opening is a best guess. It can stand a scan on a wall when the scan is mostly one elevation with little ground and no sky or distant background in it, and a bare room can come in upside down. The buttons in the wizard put that right.
 - Tolerances for "upright" surfaces default to 2°. Real walls in scans are often rougher, so 10° may suit better (Settings).
 - Bulge and flatten scan every splat on each click: about 0.3 s on a 0.8 million splat scan, slower on much bigger ones.
 - The lighter drawing for big scans speeds up orbiting, panning, zooming and dragging. It does not speed up opening a scan or the tools above. The thinned-out copy is built in the background (a few seconds per million splats) when a scan is opened, and again after each edit to the scan. Until it is ready the whole scan is drawn.

@@ -74,16 +74,18 @@
   </section>
   <section data-step="1">
     <h2>Right way up?</h2>
-    <p>The ground should be at the bottom.</p>
-    <div class="row"><button class="btn" id="wFlip">Flip it</button><button class="btn pri" data-wiz="next">Looks right</button></div>
+    <p id="wUpNote">The ground should be at the bottom.</p>
+    <div class="row"><button class="btn" id="wFlip" title="Turn the scan upside down">Flip it</button><button class="btn" id="wTipX" title="Tip the scan a quarter turn forwards. Press again to keep going.">Tip 90°</button><button class="btn" id="wTipZ" title="Roll the scan a quarter turn sideways. Press again to keep going.">Roll 90°</button></div>
+    <div class="row"><button class="btn pri" data-wiz="next">Looks right</button></div>
+    <div class="row"><button class="link hidden" id="wAsFile" title="Undo this and show the scan the way up its file type usually is">Wrong? Use the file's own way up</button></div>
   </section>
   <section data-step="2">
     <h2>Level it</h2>
     <p>Click three points on the ground, well apart.</p>
     <div class="big" id="wLevelCount">0 / 3</div>
     <div class="f"><span>Turn</span><input id="rotY" type="range" min="-180" max="180" step="0.5" value="0"></div>
-    <div class="f"><span>Tilt X</span><input id="tiltX" type="range" min="-20" max="20" step="0.1" value="0"></div>
-    <div class="f"><span>Tilt Z</span><input id="tiltZ" type="range" min="-20" max="20" step="0.1" value="0"></div>
+    <div class="f"><span>Tilt X</span><input id="tiltX" type="range" min="-45" max="45" step="0.1" value="0"></div>
+    <div class="f"><span>Tilt Z</span><input id="tiltZ" type="range" min="-45" max="45" step="0.1" value="0"></div>
   </section>
   <section data-step="3">
     <h2>Set the ground</h2>
