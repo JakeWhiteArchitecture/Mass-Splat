@@ -4,7 +4,7 @@
 (async () => {
 "use strict";
 const [THREE, { OrbitControls }, { GLTFExporter }, { RoomEnvironment }, { SparkShadow },
-  { SparkRenderer, SplatMesh, PackedSplats, SplatEdit, SplatEditSdf, SplatEditSdfType, SplatEditRgbaBlendMode }] = await Promise.all([
+  { SparkRenderer, SplatMesh, PackedSplats, SplatEdit, SplatEditSdf, SplatEditSdfType, SplatEditRgbaBlendMode, writeSpz, transcodeSpz }] = await Promise.all([
   import("three"),
   import("three/addons/controls/OrbitControls.js"),
   import("three/addons/exporters/GLTFExporter.js"),
@@ -2283,7 +2283,106 @@ $("bGlb").onclick = () => {
   }, (err) => alert("Export failed: " + err), { binary: true, onlyVisible: true });
 };
 
-// handle for scripting and tests in the browser console
+// ---------- Save the scan as edited ----------
+// One .spz file holding the scan as it now stands: removed parts left out, bulges and flattening as edited, healed
+// patches and clone-brush strokes added in. It is written the way it sits here (level, to scale, ground at zero,
+// y up), so it opens the same way in other viewers and here. Spark writes the file and its converter turns and
+// scales the splats and joins the layers - but it leaves the view-dependent colour (spherical harmonics) pointing
+// the old way, so that is turned here first.
+
+// The colour of a splat seen from direction d is a sum of stored values times these functions of d (three levels,
+// exactly as Spark's shader has them). Turning the scan means finding new values that give the same colour for the
+// turned direction: for each level that is one small matrix, found here by fitting over a spread of directions.
+const SH_LEVELS = [
+  { name: "sh1", words: 2, bits: 7, f: (x, y, z) => [-0.4886025 * y, 0.4886025 * z, -0.4886025 * x] },
+  { name: "sh2", words: 4, bits: 8, f: (x, y, z) => [1.0925484 * x * y, -1.0925484 * y * z, 0.3153915 * (2 * z * z - x * x - y * y), -1.0925484 * x * z, 0.5462742 * (x * x - y * y)] },
+  { name: "sh3", words: 4, bits: 6, f: (x, y, z) => { const xx = x * x, yy = y * y, zz = z * z;
+      return [-0.5900436 * y * (3 * xx - yy), 2.8906114 * x * y * z, -0.4570458 * y * (4 * zz - xx - yy), 0.3731763 * z * (2 * zz - 3 * xx - 3 * yy), -0.4570458 * x * (4 * zz - xx - yy), 1.4453057 * z * (xx - yy), -0.5900436 * x * (xx - 3 * yy)]; } },
+];
+function shTurnMatrix(level, quat) {
+  const n = level.f(0, 0, 1).length, back = quat.clone().invert(), d = new THREE.Vector3();
+  const A = Array.from({ length: n }, () => new Float64Array(2 * n));     // [ BtB | BtB' ], solved in place
+  const N = 96;
+  for (let i = 0; i < N; i++) {                              // an even spread of directions
+    const y = 1 - 2 * (i + 0.5) / N, r = Math.sqrt(1 - y * y), a = i * 2.399963229728653;
+    d.set(Math.cos(a) * r, y, Math.sin(a) * r);
+    const now = level.f(d.x, d.y, d.z); d.applyQuaternion(back);
+    const was = level.f(d.x, d.y, d.z);
+    for (let j = 0; j < n; j++) for (let k = 0; k < n; k++) { A[j][k] += now[j] * now[k]; A[j][n + k] += now[j] * was[k]; }
+  }
+  for (let c = 0; c < n; c++) {                              // Gauss-Jordan
+    let best = c; for (let r = c + 1; r < n; r++) if (Math.abs(A[r][c]) > Math.abs(A[best][c])) best = r;
+    [A[c], A[best]] = [A[best], A[c]];
+    const pv = A[c][c]; for (let k = 0; k < 2 * n; k++) A[c][k] /= pv;
+    for (let r = 0; r < n; r++) if (r !== c) { const f = A[r][c]; if (f) for (let k = 0; k < 2 * n; k++) A[r][k] -= f * A[c][k]; }
+  }
+  return A.map((row) => Array.from(row.subarray(n)));        // new values = this matrix x old values
+}
+// A copy of one level's packed values for the whole scan, turned by quat. The values are small signed whole numbers
+// packed side by side (red, green, blue for the first function, then the second...), so they are turned as they are.
+async function shTurned(src, count, level, quat) {
+  const D = shTurnMatrix(level, quat), n = D.length, { words, bits } = level;
+  const out = new Uint32Array(src.length), top = (1 << (bits - 1)) - 1, mask = (1 << bits) - 1, size = 1 << bits;
+  const v = new Float64Array(n * 3);
+  for (let i = 0; i < count; i++) {
+    const base = i * words;
+    for (let k = 0; k < n * 3; k++) {
+      const b = k * bits, w = b >>> 5, off = b & 31;
+      let x = src[base + w] >>> off; if (off + bits > 32) x |= src[base + w + 1] << (32 - off);
+      x &= mask; v[k] = x > top ? x - size : x;
+    }
+    for (let j = 0; j < n; j++) for (let c = 0; c < 3; c++) {
+      let t = 0; const row = D[j]; for (let m = 0; m < n; m++) t += row[m] * v[m * 3 + c];
+      const x = Math.round(Math.max(-top, Math.min(top, t))) & mask;
+      const b = (j * 3 + c) * bits, w = b >>> 5, off = b & 31;
+      out[base + w] |= (x << off) >>> 0;
+      if (off + bits > 32) out[base + w + 1] |= x >>> (32 - off);
+    }
+    if ((i & 16383) === 0) await breathe();
+  }
+  return out;
+}
+async function scanBytes() {
+  if (!splat?.packedSplats?.packedArray) throw new Error("Load a scan first.");
+  const held = job.hold; job.hold = true;                  // no redrawing while this runs: it would only slow it down
+  try { return await scanBytesNow(); } finally { job.hold = held; }
+}
+async function scanBytesNow() {
+  splat.updateMatrixWorld(true);
+  let main = splat.packedSplats;
+  const turn = splat.quaternion, turnedAtAll = Math.abs(turn.w) < 0.9999999;
+  if (turnedAtAll && SH_LEVELS.some((l) => main.extra?.[l.name])) {
+    const extra = { ...main.extra };
+    for (const l of SH_LEVELS) if (extra[l.name]) extra[l.name] = await shTurned(extra[l.name], main.numSplats, l, turn);
+    main = Object.create(main, { extra: { value: extra } });   // the same scan, with the turned colour values swapped in
+  }
+  const layers = [{ ps: main, transform: { translate: splat.position.toArray(), quaternion: turn.toArray(), scale: splat.scale.x } }];
+  for (const m of [...healMeshes.values(), paintMesh]) if (m?.packedSplats?.numSplats) layers.push({ ps: m.packedSplats });   // already in place
+  const inputs = [];
+  for (const l of layers) {
+    const { fileBytes } = await writeSpz(l.ps, { maxSh: 3 });
+    inputs.push({ fileBytes, fileType: "spz", transform: l.transform });
+    await new Promise((r) => setTimeout(r, 0));             // let the page breathe between the big steps
+  }
+  // (anything fully transparent is a removed splat: leave it out)
+  const out = await transcodeSpz({ inputs, maxSh: 3, opacityThreshold: 0.002 });
+  return out.fileBytes;
+}
+$("bSplatOut").onclick = async () => {
+  if (!splat) { updateHud("Load a scan first."); return; }
+  busy("Writing the edited scan…", true); job.last = performance.now();
+  await new Promise((r) => setTimeout(r, 30));              // get the note on screen first
+  try {
+    const bytes = await scanBytes();
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([bytes], { type: "application/octet-stream" }));
+    a.download = (splatName.replace(/\.[^.]+$/, "") || "scan") + "-edited.spz"; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    updateHud(`Saved ${a.download} (${(bytes.length / 1048576).toFixed(1)} MB).`);
+  } catch (e) { console.warn("save scan failed", e); updateHud("Could not save the scan: " + e.message); }
+  busy();
+};
+
 // ---------- Sun, ground shadow layer, site reflections ----------
 const shadowCatcher = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.ShadowMaterial({ opacity: 0.38, depthWrite: false }));
 shadowCatcher.receiveShadow = true; shadowCatcher.renderOrder = 10; scene.add(shadowCatcher);   // drawn after the splats so they don't cover it
@@ -2533,7 +2632,7 @@ $("wDone").onclick = wizClose;
 $("bWiz").onclick = () => (wiz.open && !$("wiz").classList.contains("hidden") ? wizClose() : wizGo(splat ? 1 : 0));
 
 // handle for scripting and tests in the browser console
-window.MassSplat = { THREE, camera, controls, scene, spark, speed, lod, perf: perfText, fullOnScreen, pickAt: (x, y) => { setRay({ clientX: x, clientY: y }); return pickSplat(); }, fitSurface, findUp, get splat() { return splat; }, get masses() { return masses; }, get voids() { return voids; }, healMeshes, processRemove, job, get removal() { return { waiting: waiting().length, voids: voids.length, cut: cutSaved.size, healed: healMeshes.size, faint: dimEdit.children.length, hiding: cutEdit.children.length }; }, get groundY() { return groundY; }, get poly() { return poly; }, writeSplat: (...a) => writeSplat(...a), get vcb() { return vcb; }, get level() { return level; }, get work() { return work; }, get wizStep() { return wiz.step; }, healNotes, paint, sampler: () => screenSampler(),
+window.MassSplat = { THREE, camera, controls, scene, spark, speed, lod, perf: perfText, fullOnScreen, pickAt: (x, y) => { setRay({ clientX: x, clientY: y }); return pickSplat(); }, fitSurface, findUp, scanBytes, shTurnMatrix, shTurned, SH_LEVELS, get splat() { return splat; }, get masses() { return masses; }, get voids() { return voids; }, healMeshes, processRemove, job, get removal() { return { waiting: waiting().length, voids: voids.length, cut: cutSaved.size, healed: healMeshes.size, faint: dimEdit.children.length, hiding: cutEdit.children.length }; }, get groundY() { return groundY; }, get poly() { return poly; }, writeSplat: (...a) => writeSplat(...a), get vcb() { return vcb; }, get level() { return level; }, get work() { return work; }, get wizStep() { return wiz.step; }, healNotes, paint, sampler: () => screenSampler(),
   addMass(m) { pushHistory(); const n = { roof: "flat", pitch: 40, ridge: "w", kind: "mass", ...m, id: nextId++ }; masses.push(n); rebuild(); return n.id; },
   setMat(id, mat) { const m = byId(id); if (m) { m.mat = mat; rebuild(); updatePrompt(); } }, MATS };
 wizGo(0);

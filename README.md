@@ -60,6 +60,9 @@ Built by Jake White Architecture.
 - Saved pictures always show the whole scan at full size, with the edges of the massing smoothed.
 - **Save / Open:** keeps the project as a `.json` file (masses, what has been removed, settings). The healing is worked out again when the project is opened, from the view it opens in.
 - **Export .glb:** exports the massing for use in other 3D software.
+- **Save splat:** writes the scan as you have edited it to one `.spz` file - removed parts left out, healed
+  patches, bulges, flattening and clone-brush strokes included. It is saved level, to scale and with the ground at
+  zero, so it opens the same way in other splat viewers. (`.spz` is the compact open format most viewers read.)
 
 ---
 
