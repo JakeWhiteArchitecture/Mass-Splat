@@ -129,7 +129,7 @@ body.clean #cleanTip { display:block; }
 #evMapHead { display:flex; align-items:center; gap:2px; padding:3px 4px 3px 9px; cursor:move; user-select:none; touch-action:none; font-size:11px; letter-spacing:.06em; text-transform:uppercase; color:var(--dim); font-weight:600; }
 #evMapHead span { flex:1; } #evMap:not(.open) #evMapHead span { min-width:54px; }
 #evMapHead button { background:none; border:0; color:var(--text); padding:1px 7px; border-radius:4px; font-size:14px; line-height:1.2; } #evMapHead button:hover { background:var(--bar2); }
-#evMapCut { font-size:10.5px !important; letter-spacing:.06em; text-transform:uppercase; color:var(--dim) !important; } #evMapCut.on { color:var(--acc) !important; } #evMap:not(.open) #evMapCut { display:none; }
+#evMapCut { font-size:10.5px !important; letter-spacing:.06em; text-transform:uppercase; color:var(--dim) !important; } #evMapCut.on { color:var(--acc) !important; } #evMap:not(.open) #evMapCut, #evMap:not(.open) #evMapCutH, #evMapCut:not(.on) + #evMapCutH { display:none; } #evMapCutH { width:48px; padding:0 3px; font-size:11px; height:18px; }
 #evMapBody { position:relative; background:#fff; touch-action:none; } #evMap:not(.open) #evMapBody, #evMap:not(.open) #evMapBig { display:none; }
 #evMapBody canvas, #evMapBody svg { position:absolute; inset:0; width:100%; height:100%; }
 #evMap.open.stale #evMapHead span::after { content:" · drawing…"; text-transform:none; letter-spacing:0; font-weight:400; }

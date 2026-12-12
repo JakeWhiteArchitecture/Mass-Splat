@@ -105,6 +105,7 @@ let models = [], curModel = null, pendingModels = [], modelSeq = 0;
 const elev = { on: false, set: false, c: new THREE.Vector3(), mpp: 0.02, twist: 0, cut: [10, 10, 10, 10], far: 0, top: 3, bot: -3, l: [-5, -5, -5, -5], r: [5, 5, 5, 5],
   mass: true, bg: "white", scale: 100, dpi: 150, as: "png", move: false, gen: 0, hover: 0,
   sx: [1, 1, 1, 1], sy: [1, 1, 1, 1],                        // pieces each elevation's crop is split into, across and down
+  tidy: 0,                                                   // floaters hidden while the elevations are open: 0 none, 1 a few, 2 more, 3 most
   planCut: 0,                                                // the plan is cut this far above the bottom of the crop (0: seen from above)
   map: { open: true, big: false, x: null, y: null, c: new THREE.Vector3(), mpp: 0, shot: null, align: null } };   // the little plan
 
@@ -2560,11 +2561,11 @@ const evPanels = [], evDirty = new Set();
 let evBusy = false, evKeep = null;
 const evN = (i) => EV[i].n.clone().applyAxisAngle(UP, THREE.MathUtils.degToRad(elev.twist));
 const evRight = (i) => new THREE.Vector3().crossVectors(UP, evN(i));   // screen-right in view i
-const evState = () => (elev.set ? { c: elev.c.toArray(), mpp: elev.mpp, twist: elev.twist, cut: elev.cut, far: elev.far, top: elev.top, bot: elev.bot, l: elev.l, r: elev.r, sx: elev.sx, sy: elev.sy, planCut: elev.planCut, mass: elev.mass, bg: elev.bg, scale: elev.scale, dpi: elev.dpi } : undefined);
+const evState = () => (elev.set ? { c: elev.c.toArray(), mpp: elev.mpp, twist: elev.twist, cut: elev.cut, far: elev.far, top: elev.top, bot: elev.bot, l: elev.l, r: elev.r, sx: elev.sx, sy: elev.sy, planCut: elev.planCut, tidy: elev.tidy, mass: elev.mass, bg: elev.bg, scale: elev.scale, dpi: elev.dpi } : undefined);
 function evApply(d) {
   if (!d) return;
   elev.c.fromArray(d.c); for (const k of ["mpp", "twist", "far", "top", "bot", "mass", "bg", "scale", "dpi"]) if (d[k] != null) elev[k] = d[k];
-  elev.planCut = d.planCut ?? 0;
+  elev.planCut = d.planCut ?? 0; elev.tidy = d.tidy ?? 0; if (elev.on) evTidy();
   elev.cut = [...d.cut]; elev.l = [...d.l]; elev.r = [...d.r]; elev.sx = [...(d.sx ?? [1, 1, 1, 1])]; elev.sy = [...(d.sy ?? [1, 1, 1, 1])]; elev.set = true;
   if (elev.on) evTouch();
 }
@@ -2658,7 +2659,7 @@ function evLayout() {
   $("evTwist").textContent = `${elev.twist > 0 ? "+" : ""}${+elev.twist.toFixed(1)}°`;
   $("evMove").classList.toggle("on", elev.move);
   if (document.activeElement !== $("evFar")) $("evFar").value = elev.far > 0 ? elev.far : "";
-  $("evMass").checked = elev.mass;
+  $("evMass").checked = elev.mass; $("evTidy").value = elev.tidy;
 }
 // Something changed: redraw these views (all four unless told). Until each is redrawn, its last picture is slid and
 // scaled to where it now belongs, so zooming and moving the centre answer at once.
@@ -2717,18 +2718,42 @@ function evOpen() {
   hide.forEach((o) => (o.visible = false)); massGroup.visible = modelGroup.visible = elev.mass;
   scene.background = new THREE.Color(0xffffff); spark.sortRadial = false;
   speed.exporting = true; syncCuts();                        // (no faint "waiting to be removed" zones in an elevation)
+  evTidy();
   evDirty.add("map"); evMapShow(elev.map.open, elev.map.big);
   evTouch();
+}
+// Floaters. A scan carries haze: big soft splats standing in for sky and blur, and strays hanging in mid-air. Seen
+// from the side without perspective they smear across the roofline and the upper windows. While the elevations are
+// open they can be hidden: the big ones (the brick, slate and glazing bars of a building are small splats, haze is
+// large ones) and the loners (those with few neighbours in their half-metre cube of space). They are made fully
+// transparent in the scan's own data, as removed splats are, and put back on leaving or when the setting changes;
+// nothing is lost and nothing saved is altered.
+const evTidyLevels = [null, { big: 0.6, lone: 6 }, { big: 0.3, lone: 15 }, { big: 0.15, lone: 25 }], evTidySaved = new Map();
+function evTidy() {
+  const ps = splat?.packedSplats, arr = ps?.packedArray; if (!arr) { evTidySaved.clear(); return; }
+  const had = evTidySaved.size > 0; for (const [i, w] of evTidySaved) arr[i * 4] = w; evTidySaved.clear();
+  const lv = elev.on ? evTidyLevels[elev.tidy] : null;
+  if (lv) {
+    const s = splat.scale.x, cell = 0.5 / s, count = new Map();
+    const key = (c) => { const x = Math.floor(c.x / cell) + 512, y = Math.floor(c.y / cell) + 512, z = Math.floor(c.z / cell) + 512; return x < 0 || y < 0 || z < 0 || x > 1023 || y > 1023 || z > 1023 ? -1 : x + y * 1024 + z * 1048576; };
+    ps.forEachSplat((i, c) => { if (arr[i * 4] >>> 24) { const k = key(c); count.set(k, (count.get(k) ?? 0) + 1); } });
+    ps.forEachSplat((i, c, sc) => {
+      if (!(arr[i * 4] >>> 24)) return;                       // (already removed)
+      const k = key(c); if (Math.max(sc.x, sc.y, sc.z) * s > lv.big || k < 0 || count.get(k) < lv.lone) { evTidySaved.set(i, arr[i * 4]); arr[i * 4] &= 0x00ffffff; }
+    });
+  }
+  if (lv || had) { ps.needsUpdate = true; splat.updateVersion?.(); }
 }
 function evClose() {
   if (!elev.on) return;
   evAlignEnd(); $("evExport").classList.add("hidden");
   elev.on = false; elev.gen++; evDirty.clear(); document.body.classList.remove("elev"); $("elev").classList.add("hidden"); $("bElev").classList.remove("on");
+  evTidy();                                                  // (the floaters come back)
   for (const [o, v] of evKeep.vis) o.visible = v; scene.background = evKeep.bg; spark.sortRadial = evKeep.radial;
   speed.exporting = false; syncCuts();
   renderer.setPixelRatio(fullPR); speed.pr = fullPR; resize(); spark.sortedCenter.set(1e9, 1e9, 1e9);
 }
-const evTurn = (deg) => { elev.twist = ((elev.twist + deg + 180) % 360 + 360) % 360 - 180; evTouch(); evMapSee(); };
+const evTurn = (deg) => { elev.twist = ((elev.twist + deg + 180) % 360 + 360) % 360 - 180; evTouch(); if (elev.map.open && elev.map.mpp) evMapDirty(); evMapSee(); };   // (the plan turns with the views)
 function evKey(e) {
   if (e.key === "Escape") { if (elev.map.align) evAlignEnd(); else if (!$("evExport").classList.contains("hidden")) $("evExport").classList.add("hidden"); else evClose(); }
   else if (e.key === "ArrowLeft") evTurn(+$("evStep").value); else if (e.key === "ArrowRight") evTurn(-$("evStep").value);
@@ -2739,6 +2764,7 @@ $("evDone").onclick = evClose;
 $("evL").onclick = () => evTurn(+$("evStep").value); $("evR").onclick = () => evTurn(-$("evStep").value);
 $("evMove").onclick = () => { elev.move = !elev.move; evLayout(); };
 $("evFar").onchange = (e) => { elev.far = Math.max(0, +e.target.value || 0); evTouch(); };
+$("evTidy").onchange = (e) => { elev.tidy = +e.target.value; evTidy(); evDirty.add("map"); evTouch(); };
 $("evMass").onchange = (e) => { elev.mass = e.target.checked; massGroup.visible = modelGroup.visible = elev.mass; evDirty.add("map"); evTouch(); };
 
 // ---- The little plan ----
@@ -2888,14 +2914,15 @@ function evStartInside(half, pw, ph) {
   elev.far = 0; for (let i = 0; i < 4; i++) { const n = evN(i); elev.far = Math.max(elev.far, Math.ceil(elev.cut[i] + Math.max(...far.map((q) => -q.dot(n))))); }
   return true;
 }
-// In a street the elevations start down the middle of it instead: turned to run with it, the two side views standing
+// In a street the elevations start down the middle of it instead: turned to run with it, two of the views standing
 // on its centre line and looking at a frontage each, drawn to three metres behind the face of the wall and no
-// further (there is nothing but haze back there). The two end views are sections across the street, a quarter of
-// the way in from each end. The plan is cut at head height, as a floor plan is, since nobody scanned the roofs.
+// further (there is nothing but haze back there). The other two are sections across the street, a quarter of the
+// way in from each end. The plan is cut at head height, as a floor plan is, since nobody scanned the roofs.
 function evStartStreet(pw, ph) {
   const st = evStreet(); if (!st) return false;
-  // the least turn that lines a pair of views up with it
-  let tw = ((st.deg % 90) + 90) % 90; if (tw > 45) tw -= 90;
+  // turned so that the street runs across the plan, as a street elevation is drawn: elev1 and elev3 look at its two
+  // frontages from the top and the bottom of the plan, elev2 and elev4 are the sections
+  const tw = ((st.deg % 180) + 180) % 180 - 90;
   const D = Math.PI / 180, U = new THREE.Vector3(Math.cos(st.deg * D), 0, -Math.sin(st.deg * D)), V = new THREE.Vector3(Math.sin(st.deg * D), 0, Math.cos(st.deg * D));
   const lo = st.floor - 0.3, hi = Math.max(st.top + 1.5, lo + 2);
   elev.twist = Math.round(tw * 10) / 10; elev.c.set(st.x, (lo + hi) / 2, st.z); elev.top = (hi - lo) / 2; elev.bot = -elev.top;
@@ -2905,28 +2932,37 @@ function evStartStreet(pw, ph) {
     elev.cut[i] = across ? 0 : Math.round(st.len / 2 * 10) / 10;
     const w = across ? st.len : st.half + 3; elev.l[i] = -w; elev.r[i] = w; wide = Math.max(wide, 2 * w);
   }
-  elev.far = Math.ceil(st.half + 3); elev.planCut = 2.8;
+  elev.far = Math.ceil(st.half + 3); elev.planCut = 2.8; elev.tidy = 2;   // (and its haze hidden: a street scan is full of it)
   elev.mpp = Math.max(wide / (pw * 0.86), (elev.top - elev.bot) / (ph * 0.6));
   elev.start = { street: st };
   return true;
 }
 // The two ends of elevation i's cut line (its crop's left and right), and the middle of the cut, on the ground.
 function evLine(i) { const o = elev.c.clone().addScaledVector(evN(i), elev.cut[i]), r = evRight(i); return [o.clone().addScaledVector(r, elev.l[i]), o.clone().addScaledVector(r, elev.r[i])]; }
+// The plan turns with the four views, so whatever they are squared up to - a building, a street - lies square in
+// the plan as well: elev1 always looks from the top of it, elev2 from the right, elev3 from the bottom, elev4 from
+// the left. Right and down on the plan, as directions in the scan; where a point of the scan falls on the plan (px);
+// and a move of so many px across the plan, as a move in the scan.
+const evMapR = () => evN(1), evMapD = () => evN(2);
+function evMapXY(P) { const m = elev.map, S = evMapSize(), d = P.clone().sub(m.c).setY(0); return [S / 2 + d.dot(evMapR()) / m.mpp, S / 2 + d.dot(evMapD()) / m.mpp]; }
+const evMapMove = (dx, dy, k = elev.map.mpp) => evMapR().multiplyScalar(dx * k).addScaledVector(evMapD(), dy * k);
 // Show the whole scan, centred on it, with the four cut lines in view as well.
 function evMapFit() {
   const m = elev.map, S = evMapSize(), b = evScanBox(), box = b ? { ...b } : { x0: elev.c.x - 2, x1: elev.c.x + 2, z0: elev.c.z - 2, z1: elev.c.z + 2 };
-  const cx = (box.x0 + box.x1) / 2, cz = (box.z0 + box.z1) / 2; let half = Math.max(box.x1 - box.x0, box.z1 - box.z0) / 2;
-  for (let i = 0; i < 4; i++) for (const P of evLine(i)) half = Math.max(half, Math.abs(P.x - cx), Math.abs(P.z - cz));
-  m.c.set(cx, 0, cz); m.mpp = Math.max(half, 2) * 2 / (S - 60);   // (room round the edge for the numbers)
+  const c = new THREE.Vector3((box.x0 + box.x1) / 2, 0, (box.z0 + box.z1) / 2), R = evMapR(), D = evMapD(); let half = 0;
+  const see = (P) => { const d = P.clone().sub(c).setY(0); half = Math.max(half, Math.abs(d.dot(R)), Math.abs(d.dot(D))); };
+  for (const x of [box.x0, box.x1]) for (const z of [box.z0, box.z1]) see(new THREE.Vector3(x, 0, z));
+  for (let i = 0; i < 4; i++) evLine(i).forEach(see);
+  m.c.copy(c); m.mpp = Math.max(half, 2) * 2 / (S - 60);   // (room round the edge for the numbers)
   evMapDirty();
 }
 // After something has been moved: if it has gone off the edge of the plan, step back to show everything again.
 function evMapSee(which = [0, 1, 2, 3]) {
   const m = elev.map; if (!elev.on || !m.open || !m.mpp || m.align) return;
-  const half = evMapSize() / 2 - 6, off = (P) => Math.abs(P.x - m.c.x) / m.mpp > half || Math.abs(P.z - m.c.z) / m.mpp > half;
+  const S = evMapSize(), half = S / 2 - 6, off = (P) => { const [x, y] = evMapXY(P); return Math.abs(x - S / 2) > half || Math.abs(y - S / 2) > half; };
   if (off(elev.c) || which.some((i) => evLine(i).some(off))) evMapFit();
 }
-// The plan needs drawing again. Until it is, the last picture is slid and scaled to where it now belongs.
+// The plan needs drawing again. Until it is, the last picture is slid, scaled and turned to where it now belongs.
 function evMapDirty() {
   const m = elev.map, sh = m.shot, S = evMapSize(), W = Math.round(S * fullPR);
   elev.gen++; evDirty.add("map"); evMapBox.classList.add("stale");
@@ -2934,31 +2970,32 @@ function evMapDirty() {
   if (sh) {
     const g = evMapCv.getContext("2d"), px = W / S, w = sh.img.width * sh.mpp / m.mpp;
     g.fillStyle = "#fff"; g.fillRect(0, 0, W, W);
-    g.drawImage(sh.img, W / 2 + (sh.c.x - m.c.x) / m.mpp * px - w / 2, W / 2 + (sh.c.z - m.c.z) / m.mpp * px - w / 2, w, w);
+    const [x, y] = evMapXY(sh.c);
+    g.save(); g.translate(x * px, y * px); g.rotate(THREE.MathUtils.degToRad(elev.twist - sh.twist)); g.drawImage(sh.img, -w / 2, -w / 2, w, w); g.restore();
   }
   evMapMarks(); evPump();
 }
 async function evMapPaint(off) {
-  const m = elev.map, S = evMapSize(), W = Math.round(S * fullPR), c = m.c.clone(), mpp = m.mpp;
+  const m = elev.map, S = evMapSize(), W = Math.round(S * fullPR), c = m.c.clone(), mpp = m.mpp, twist = elev.twist;
   // from just above the top of the crop (plus a storey or two), so far-off sky splats overhead do not blot it out
   // (or, cut: from that far above the bottom of the crop, as a floor plan is, where the view from above is only haze)
-  evCam.position.set(c.x, elev.planCut > 0 ? elev.c.y + elev.bot + elev.planCut : elev.c.y + Math.max(elev.top, 0) + 8, c.z); evCam.up.set(0, 0, -1); evCam.lookAt(c.x, evCam.position.y - 1, c.z);
+  evCam.position.set(c.x, elev.planCut > 0 ? elev.c.y + elev.bot + elev.planCut : elev.c.y + Math.max(elev.top, 0) + 8, c.z); evCam.up.copy(evN(0)); evCam.lookAt(c.x, evCam.position.y - 1, c.z);   // (elev1's side at the top)
   Object.assign(evCam, { left: -S / 2 * mpp, right: S / 2 * mpp, bottom: -S / 2 * mpp, top: S / 2 * mpp, near: 0.001, far: 3000, zoom: 1 }); evCam.updateProjectionMatrix(); evCam.updateMatrixWorld(true);
   if (!(await evShoot(W, W, off))) return false;
   if (evMapCv.width !== W) evMapCv.width = evMapCv.height = W;
   evMapCv.getContext("2d").drawImage(renderer.domElement, 0, 0);
   const img = m.shot?.img ?? document.createElement("canvas"); img.width = img.height = W; img.getContext("2d").drawImage(renderer.domElement, 0, 0);
-  m.shot = { c, mpp, img };
+  m.shot = { c, mpp, twist, img };
   return true;
 }
 // The lines, dots and cross over the plan picture.
 function evMapMarks() {
   const m = elev.map; if (!elev.on || !m.open || !m.mpp) return;
-  const S = evMapSize(), xy = (P) => [S / 2 + (P.x - m.c.x) / m.mpp, S / 2 + (P.z - m.c.z) / m.mpp], f = (v) => v.toFixed(1);
+  const xy = evMapXY, f = (v) => v.toFixed(1), R = evMapR(), D = evMapD();
   let h = "";
   EV.forEach((v, i) => {
-    const n = evN(i), [A, B] = evLine(i), a = xy(A), b = xy(B), mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], t = evRight(i);
-    const at = (q, dn, dt = 0) => `${f(q[0] + n.x * dn + t.x * dt)},${f(q[1] + n.z * dn + t.z * dt)}`;   // dn: px towards the viewer
+    const n3 = evN(i), t3 = evRight(i), n = [n3.dot(R), n3.dot(D)], t = [t3.dot(R), t3.dot(D)], [A, B] = evLine(i), a = xy(A), b = xy(B), mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    const at = (q, dn, dt = 0) => `${f(q[0] + n[0] * dn + t[0] * dt)},${f(q[1] + n[1] * dn + t[1] * dt)}`;   // dn: px towards the viewer
     h += `<g style="--c:${v.col}"><line x1="${f(a[0])}" y1="${f(a[1])}" x2="${f(b[0])}" y2="${f(b[1])}" class="cut"/>`;
     for (let k = 1; k < elev.sx[i]; k++) { const q = [a[0] + (b[0] - a[0]) * k / elev.sx[i], a[1] + (b[1] - a[1]) * k / elev.sx[i]]; h += `<path d="M${at(q, 5)} L${at(q, -5)}" class="tick"/>`; }
     h += `<path d="M${at(mid, 0)} L${at(mid, -9)} M${at(mid, -16)} L${at(mid, -8, 4.5)} L${at(mid, -8, -4.5)} Z" class="cut arrow"/>`;   // which way it looks
@@ -3000,12 +3037,15 @@ evMapBox.addEventListener("pointerenter", () => (elev.hover = "map"));
 $("evMapFold").onclick = () => evMapShow(!elev.map.open, elev.map.big);
 function evMapCutBtn() {
   const on = elev.planCut > 0; $("evMapCut").classList.toggle("on", on);
+  if (on && document.activeElement !== $("evMapCutH")) $("evMapCutH").value = elev.planCut;
   $("evMapCut").title = on ? "The plan is cut at head height, as a floor plan is. Click to look down from above the roofs instead." : "Cut the plan at head height, as a floor plan is: for streets, yards and rooms, where the view from above shows only haze";
 }
-$("evMapCut").onclick = () => { elev.planCut = elev.planCut > 0 ? 0 : 2.8; evMapCutBtn(); evMapDirty(); };
+$("evMapCut").onclick = () => { elev.planCut = elev.planCut > 0 ? 0 : (evMapCutBtn.last ?? 2.8); evMapCutBtn(); evMapDirty(); };
+$("evMapCutH").onchange = (e) => { const v = +e.target.value; if (v > 0) { elev.planCut = evMapCutBtn.last = v; evMapCutBtn(); evMapDirty(); } };
+$("evMapCutH").addEventListener("pointerdown", (e) => e.stopPropagation());   // (typing in it is not dragging the box)
 $("evMapBig").onclick = () => evMapShow(true, !elev.map.big);
 $("evMapHead").addEventListener("pointerdown", (e) => {     // drag the box by its title
-  if (e.target.closest("button")) return; const hd = $("evMapHead"), m = elev.map, at = [e.clientX - m.x, e.clientY - m.y]; hd.setPointerCapture(e.pointerId);
+  if (e.target.closest("button,input")) return; const hd = $("evMapHead"), m = elev.map, at = [e.clientX - m.x, e.clientY - m.y]; hd.setPointerCapture(e.pointerId);
   const move = (ev) => { m.x = ev.clientX - at[0]; m.y = ev.clientY - at[1]; evMapKeepIn(); };
   const up = () => { hd.removeEventListener("pointermove", move); hd.removeEventListener("pointerup", up); };
   hd.addEventListener("pointermove", move); hd.addEventListener("pointerup", up);
@@ -3013,7 +3053,7 @@ $("evMapHead").addEventListener("pointerdown", (e) => {     // drag the box by i
 evMapSvg.addEventListener("wheel", (e) => {                  // zoom the plan about the mouse
   e.preventDefault(); const m = elev.map, r = evMapSvg.getBoundingClientRect(), ox = e.clientX - r.left - r.width / 2, oz = e.clientY - r.top - r.height / 2;
   const n = Math.min(5, Math.max(0.002, m.mpp * Math.pow(1.0015, e.deltaY)));
-  m.c.x += ox * (m.mpp - n); m.c.z += oz * (m.mpp - n); m.mpp = n; if (m.align) m.align.pts = []; evMapDirty();
+  m.c.add(evMapMove(ox, oz, m.mpp - n)); m.mpp = n; if (m.align) m.align.pts = []; evMapDirty();
 }, { passive: false });
 evMapSvg.addEventListener("dblclick", (e) => { if (e.target === evMapSvg && !elev.map.align) evMapFit(); });
 evMapSvg.addEventListener("pointermove", (e) => { const m = elev.map; if (m.align?.pts.length === 1) { const r = evMapSvg.getBoundingClientRect(); m.align.mouse = [e.clientX - r.left, e.clientY - r.top]; evMapMarks(); } });
@@ -3023,7 +3063,7 @@ evMapSvg.addEventListener("pointerdown", (e) => {
   const m = elev.map, t = e.target.dataset ?? {}, i = t.ev != null ? +t.ev : -1, kind = m.align ? "pan" : t.end ? t.end : i >= 0 ? "line" : t.centre ? "centre" : "pan";
   evMapSvg.setPointerCapture(e.pointerId); let last = [e.clientX, e.clientY], moved = 0; const start = [e.clientX, e.clientY];
   const move = (ev) => {
-    const d = new THREE.Vector3((ev.clientX - last[0]) * m.mpp, 0, (ev.clientY - last[1]) * m.mpp); last = [ev.clientX, ev.clientY];
+    const d = evMapMove(ev.clientX - last[0], ev.clientY - last[1]); last = [ev.clientX, ev.clientY];
     moved = Math.max(moved, Math.hypot(ev.clientX - start[0], ev.clientY - start[1]));
     if (kind === "pan") { if (moved > 3) { m.c.sub(d); evMapDirty(); } return; }
     if (kind === "centre") { elev.c.add(d); evTouch(); return; }
@@ -3045,7 +3085,7 @@ function evAlignEnd() { const m = elev.map; if (!m.align) return; const [o, b] =
 function evAlignClick(e) {
   const m = elev.map, r = evMapSvg.getBoundingClientRect(); m.align.pts.push([e.clientX - r.left, e.clientY - r.top]);
   if (m.align.pts.length < 2) return evMapMarks();
-  const [a, b] = m.align.pts, v = new THREE.Vector3(b[0] - a[0], 0, b[1] - a[1]);   // (on the plan, right is +x and down is +z)
+  const [a, b] = m.align.pts, v = evMapMove(b[0] - a[0], b[1] - a[1], 1);   // (the wall's direction in the scan)
   if (v.length() < 6) { m.align.pts.pop(); return; }           // (the same spot twice: no direction in that)
   const r0 = evRight(0); let turn = THREE.MathUtils.radToDeg(Math.atan2(new THREE.Vector3().crossVectors(r0, v).dot(UP), r0.dot(v)));
   turn = ((turn + 45) % 90 + 90) % 90 - 45;                   // the least turn that squares one of the four views to the wall

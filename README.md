@@ -78,19 +78,21 @@ Built by Jake White Architecture.
     wall can be taken for a building - and everything it sets can be changed, most easily in the plan.
   - **In a street** (or a lane or yard, scanned by walking through it) they start down the middle of it instead.
     MassSplat knows a street by two lines of wall facing each other with paving between them and nothing scanned
-    behind. The views are turned to run with the street; two of them stand on its centre line and look at a
-    frontage each, for its whole length, and are drawn to three metres behind the face of the wall and no further
-    (behind that there is only haze). The other two are sections across the street, a quarter of the way in from
-    each end. Standing outside such a scan would only show the backs of buildings nobody captured.
+    behind. The views are turned so the street runs across the plan; elev1 and elev3 stand on its centre line and
+    look at a frontage each, for its whole length, and are drawn to three metres behind the face of the wall and no
+    further (behind that there is only haze). elev2 and elev4 are sections across the street, a quarter of the way
+    in from each end. **Floaters** starts on "hide more", since a street scan is full of haze. Standing outside such a scan would only show the backs of buildings nobody captured.
   - **The plan** is a small box floating over the four views, showing the scan from above with each elevation's
-    cut line in its colour, numbered, with an arrow for the way it looks. To begin with elev1 looks from the top
-    of the plan, elev2 from the right, elev3 from the bottom and elev4 from the left. In the plan you can drag a
+    cut line in its colour, numbered, with an arrow for the way it looks. elev1 always looks from the top of the
+    plan, elev2 from the right, elev3 from the bottom and elev4 from the left: the plan turns with the views, so
+    once they are squared up to a building or a street, it lies square in the plan too. In the plan you can drag a
     line to move that elevation forwards, backwards or sideways, drag the dot at either end to set the left or
     right edge of its crop, and drag the cross to move the spot all four look at. The wheel zooms the plan,
     dragging empty space slides it, and a double-click fits everything again. Drag the box by its title; the
     buttons in the title make it large or fold it away. **Cut** in the title cuts the plan at head height, as a
     floor plan is, instead of looking down from above the roofs: it is switched on for you in a street, where
-    the roofs were never scanned and the view from above is only haze.
+    the roofs were never scanned and the view from above is only haze. The box beside it sets how high the
+    cut is, in metres above the bottom of the crop.
   - **Turn left / Turn right** (or the arrow keys) twist all four together, by the step you choose. **Align to a
     wall…** opens the plan large: click two points along a wall and the views turn the least they need to face it
     square on.
@@ -98,6 +100,10 @@ Built by Jake White Architecture.
   - Each view has its own cut: **Forward** steps it into the scene, past whatever stands in front, **Back** steps
     it out again (or type the distance). **Depth shown** limits how far beyond the cut is drawn, which drops the
     distant background.
+  - **Floaters** hides the scan's haze while the elevations are open: the big soft splats that stand in for sky
+    and blur, and strays hanging in mid-air, which smear across rooflines and upper windows when seen square on.
+    The brick, slate and glazing bars of a building are made of small splats packed close together, so they stay.
+    Three strengths; nothing is removed from the scan, and it all comes back when you leave Elevations.
   - The dashed frame is the crop. Its top and bottom are shared, so all four come out the same height; left and
     right are set per view.
   - **Split X / Split Y** (top right of each view) cut that elevation's crop into equal pieces, side by side

@@ -128,7 +128,7 @@
 <div id="elev" class="hidden">
   <div id="evGrid">
     <div id="evMap" class="open">
-      <div id="evMapHead" title="Drag to move the plan"><span>Plan</span><button id="evMapCut" title="Cut the plan at head height">cut</button><button id="evMapBig" title="Large plan">⤢</button><button id="evMapFold" title="Fold the plan away">▾</button></div>
+      <div id="evMapHead" title="Drag to move the plan"><span>Plan</span><button id="evMapCut" title="Cut the plan at head height">cut</button><input id="evMapCutH" type="number" min="0.5" step="0.5" title="How high the plan is cut, in metres above the bottom of the crop. Higher shows more of what stands in the street; lower cuts through more of it."><button id="evMapBig" title="Large plan">⤢</button><button id="evMapFold" title="Fold the plan away">▾</button></div>
       <div id="evMapBody" title="Drag a line to move that elevation, a dot to set its crop, the cross to move the centre · wheel zooms · drag the background to slide the plan · double-click fits the scan"><canvas></canvas><svg id="evMapSvg"></svg><div id="evMapTip"></div></div>
     </div>
   </div>
@@ -141,6 +141,7 @@
     <span class="sep"></span>
     <button class="btn" id="evMove" title="While on, dragging in any view moves the spot all four look at (and turn about)">Move centre</button>
     <label title="How deep beyond each cut is drawn, in metres. Empty: everything. A few metres drops the distant background.">Depth shown <input id="evFar" type="number" min="0" step="1" placeholder="all"> m</label>
+    <label title="Hide the scan's haze while the elevations are open: big soft splats (sky, blur) and strays hanging in mid-air, which smear across rooflines and upper windows when seen from the side. Nothing is removed from the scan.">Floaters <select id="evTidy"><option value="0">shown</option><option value="1">hide a few</option><option value="2">hide more</option><option value="3">hide most</option></select></label>
     <label title="Show the massing and imported models in the elevations"><input type="checkbox" id="evMass" checked> Massing and models</label>
     <span id="evHint">Wheel: zoom · drag the dashed edges to crop (top and bottom are shared) · drag the lines in the plan to move an elevation</span>
     <button class="btn pri" id="evExportBtn" title="Choose a drawing scale and resolution, and save the four crops">Export…</button>
