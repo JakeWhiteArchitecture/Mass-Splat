@@ -69,6 +69,13 @@ Built by Jake White Architecture.
   when you import that file again.
 - **Elevations** (top bar): splits the screen into four parallel views of the same spot, one from each side -
   **elev1, elev2, elev3 and elev4** - to crop and export to scale. Each has its own colour.
+  - **Where they start.** The first time, MassSplat looks for the buildings in the scan (walls show up as flat
+    splats standing upright, packed thick at wall height, where trees and hedges do not) and stands each elevation
+    two metres in front of them, looking in: the building is drawn sharp, with the trees behind it as a backdrop
+    rather than in the way. The crop runs from just under the ground to above the roofs, and **Depth shown** is set
+    to reach the far side of the scan, which leaves out the haze and far-off background beyond. If the 3D view was
+    zoomed in on one part of the scan, it is that part they stand round. It is a best guess - a hedge or a garden
+    wall can be taken for a building - and everything it sets can be changed, most easily in the plan.
   - **The plan** is a small box floating over the four views, showing the scan from above with each elevation's
     cut line in its colour, numbered, with an arrow for the way it looks. To begin with elev1 looks from the top
     of the plan, elev2 from the right, elev3 from the bottom and elev4 from the left. In the plan you can drag a
@@ -151,11 +158,14 @@ It can also be hosted on GitHub Pages as it is: turn on Pages for the `main` bra
 - Bulge and flatten scan every splat on each click: about 0.3 s on a 0.8 million splat scan, slower on much bigger ones.
 - The lighter drawing for big scans speeds up orbiting, panning, zooming and dragging. It does not speed up opening a scan or the tools above. The thinned-out copy is built in the background (a few seconds per million splats) when a scan is opened, and again after each edit to the scan. Until it is ready the whole scan is drawn.
 - On screen, the edges of the massing are not smoothed (anti-aliased), because that slows the scan down a good deal. Settings has "Smooth edges on screen (slower)" to turn it on; it takes effect the next time the page is opened. Saved pictures are smoothed either way.
-- The four elevations and the plan are still pictures, redrawn one after another whenever something changes: a big
-  scan takes a moment to catch up. One exported picture can be at most 8,192 pixels a side (less on some graphics
+- The four elevations and the plan are still pictures, redrawn one after another whenever something changes, and
+  always from the whole scan rather than the lighter copy, so that what you crop is what will be exported: a big
+  scan takes a moment to catch up (and a good while without a graphics card). One exported picture can be at most 8,192 pixels a side (less on some graphics
   cards); a longer elevation has to be split into pieces. Pieces are drawn one at a time, so a large export takes
   a while, and a very large one is best saved as separate PNG files rather than one ZIP (the ZIP is put together
   in memory).
+- An exported elevation can only be as sharp as the scan. Blown up beyond what the scan holds - a scan made from a
+  drone, exported at 1:50 and 300 dpi, say - the individual splats start to show as fine bristles.
 - A saved splat is always `.spz`. View-dependent colour is turned with the scan, but the format stores it coarsely,
   so shading can differ very slightly from the original.
 - Imported models: `.obj` and `.fbx` only. A browser can only read the files you hand it, so textures have to be

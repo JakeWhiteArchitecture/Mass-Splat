@@ -573,6 +573,10 @@ function frame() {
     if (use && lod.state === "none" && !lod.wanted) buildLod();   // (after an edit, scanEdited rebuilds it)
     const thin = use && lod.state === "ready" && !speed.exporting;
     if (thin) spark.lodSplatCount = light ? Math.max(150000, Math.min(speed.cap, Math.round(n * speed.q))) : speed.cap;
+    // In the parallel view Spark gives the thinning the size of a pixel in metres where it wants it as an angle, and
+    // so thins far too hard. Dividing by the distance to what is being looked at makes it thin as the matching
+    // perspective view would.
+    spark.lodRenderScale = camera === ortho ? 1 / Math.max(0.01, camDist(controls.target)) : 1;
     if ((splat.enableLod === true) !== thin) { splat.enableLod = thin; if (!thin) splat.raycastIndices = undefined; }
   }
   if (now - speed.perfAt > 1000) { speed.perfAt = now; if (!$("popSettings").classList.contains("hidden")) $("perf").textContent = perfText(); }
@@ -2611,6 +2615,9 @@ function evAim(i, l, r, b, t) {
 // Draw the scene from the elevation camera at W x H on the main drawing surface, and keep at it until the splats are
 // in order for that view (and, for an export, until the whole scan is on screen). False if called off part-way.
 async function evShoot(W, H, off, full, span) {
+  // Always the whole scan, never the thinned-out copy: these are still pictures to judge a drawing by, and the
+  // thinning is worked out for a view with perspective (from here it would leave only a few thousand splats).
+  if (splat?.enableLod) { splat.enableLod = false; splat.raycastIndices = undefined; }
   if (renderer.getPixelRatio() !== 1) renderer.setPixelRatio(1);
   const sz = renderer.getSize(new THREE.Vector2()); if (sz.x !== W || sz.y !== H) renderer.setSize(W, H, false);
   placeSun(elev.c, span ?? Math.max(evCam.right - evCam.left, evCam.top - evCam.bottom) / 2); syncShadows();
@@ -2621,7 +2628,7 @@ async function evShoot(W, H, off, full, span) {
     // The splats are put in order in the background: until that is done there is nothing new to draw, so wait
     // quietly rather than redraw. (The same while the whole scan is still on its way to the screen.)
     for (let w = 0; w < 1500 && (spark.sorting || (spark.sortDirty && w < 20)); w++, waits++) { await nap(16); if (off?.()) return false; }
-    const whole = !full || fullOnScreen(); if (!whole) { await nap(60); if (off?.()) return false; }
+    const whole = fullOnScreen(); if (!whole) { await nap(60); if (off?.()) return false; }
     clean = !spark.sorting && !spark.sortDirty && whole ? clean + 1 : 0;
   }
   renderer.render(scene, evCam);
@@ -2695,10 +2702,12 @@ function evOpen() {
   if (selected != null) select(null);
   if (!elev.set) {                                           // first time: look at what the view was looking at, about as large
     const d = camDist(controls.target), half = d * halfTan(), pw = evPanels[0].box.clientWidth || 500, ph = evPanels[0].box.clientHeight || 300;
-    elev.c.copy(controls.target); elev.mpp = half * 2.1 / ph; elev.cut = [d, d, d, d];
-    elev.top = half * 0.85; elev.bot = -half * 0.85;
-    const g = groundY - 0.3 - elev.c.y; if (g > elev.bot && g < elev.top - 1) elev.bot = g;   // start the crop just below the ground, if it is in view
-    const hw = Math.min(half * 1.3, pw * elev.mpp * 0.44); elev.l = [-hw, -hw, -hw, -hw]; elev.r = [hw, hw, hw, hw];
+    if (!evStartInside(half, pw, ph)) {                      // (no scan to go by: round what the view was looking at, about as large)
+      elev.c.copy(controls.target); elev.mpp = half * 2.1 / ph; elev.cut = [d, d, d, d];
+      elev.top = half * 0.85; elev.bot = -half * 0.85;
+      const g = groundY - 0.3 - elev.c.y; if (g > elev.bot && g < elev.top - 1) elev.bot = g;   // start the crop just below the ground, if it is in view
+      const hw = Math.min(half * 1.3, pw * elev.mpp * 0.44); elev.l = [-hw, -hw, -hw, -hw]; elev.r = [hw, hw, hw, hw];
+    }
     elev.set = true;
   }
   const hide = [grid, guides, markers, removeGroup, partGlow];
@@ -2742,11 +2751,93 @@ function evScanBox() {
   if (!splat?.packedSplats?.numSplats) return null;
   splat.updateMatrixWorld(true);
   const key = splat.uuid + splat.matrixWorld.elements.map((v) => v.toFixed(3)).join(); if (evScanBox.key === key) return evScanBox.box;
-  const xs = [], zs = [], n = splat.packedSplats.numSplats, step = Math.max(1, Math.floor(n / 20000)), v = new THREE.Vector3(), W = splat.matrixWorld;
-  try { splat.packedSplats.forEachSplat((i, c, sc, q, op) => { if (i % step === 0 && op > 0.2) { v.copy(c).applyMatrix4(W); xs.push(v.x); zs.push(v.z); } }); } catch (e) { return null; }
+  const xs = [], zs = [], pts = [], up = [], n = splat.packedSplats.numSplats, step = Math.max(1, Math.floor(n / 150000)), v = new THREE.Vector3(), nv = new THREE.Vector3(), W = splat.matrixWorld;
+  try {
+    splat.packedSplats.forEachSplat((i, c, sc, q, op) => {
+      if (i % step !== 0 || !(op > 0.2)) return;
+      v.copy(c).applyMatrix4(W); xs.push(v.x); zs.push(v.z); pts.push(v.x, v.y, v.z);
+      // A splat lying on a surface is flat: much thinner one way than the other two, and that way is the surface's
+      // facing. Noted here (as an angle in plan) for flat splats that stand upright, as the splats of a wall do.
+      const a = sc.x, b = sc.y, d = sc.z, k = a <= b && a <= d ? 0 : b <= d ? 1 : 2, thin = Math.min(a, b, d), mid = a + b + d - thin - Math.max(a, b, d);
+      let ang = NaN;
+      if (thin < 0.4 * mid) { nv.set(k === 0 ? 1 : 0, k === 1 ? 1 : 0, k === 2 ? 1 : 0).applyQuaternion(q).transformDirection(W); if (Math.abs(nv.y) < 0.45) ang = Math.atan2(nv.z, nv.x); }
+      up.push(ang);
+    });
+  } catch (e) { return null; }
   if (xs.length < 10) return null;
-  xs.sort((a, b) => a - b); zs.sort((a, b) => a - b); const pc = (a, q) => a[Math.floor(q * (a.length - 1))];
-  evScanBox.key = key; return (evScanBox.box = { x0: pc(xs, 0.05), x1: pc(xs, 0.95), z0: pc(zs, 0.05), z1: pc(zs, 0.95) });
+  xs.sort((a, b) => a - b); zs.sort((a, b) => a - b);
+  // (inner: the middle four fifths; pts: the sampled splats themselves; up: which way each upright flat one faces)
+  evScanBox.key = key; return (evScanBox.box = { x0: evPc(xs, 0.05), x1: evPc(xs, 0.95), z0: evPc(zs, 0.05), z1: evPc(zs, 0.95), inner: { x0: evPc(xs, 0.1), x1: evPc(xs, 0.9), z0: evPc(zs, 0.1), z1: evPc(zs, 0.9) }, pts, up });
+}
+// Where the buildings are, as against trees, hedges, haze and ground. A splat lying on a surface is flat, and on a
+// wall it stands upright; walls are where such splats are packed thickest between knee and eaves height. The plan is
+// cut into 1.5 m squares, the squares about as thick with them as the thickest are kept, squares that touch are
+// taken together as one building, and the box goes round the largest of those and any others not much smaller
+// (which leaves out a garden wall, a bridge or a clipped bush). Null if too little is found to go by.
+function evWallBox(within) {
+  const sb = evScanBox(); if (!sb) return null;
+  const { pts, up } = sb, cell = 1.5, lo = groundY + 0.5, hi = groundY + 4.5, cells = new Map();
+  const R = within ? { x0: Math.max(sb.x0, within.x0), x1: Math.min(sb.x1, within.x1), z0: Math.max(sb.z0, within.z0), z1: Math.min(sb.z1, within.z1) } : sb;
+  if (!(R.x1 > R.x0 && R.z1 > R.z0)) return null;
+  for (let k = 0, j = 0; k < pts.length; k += 3, j++) {
+    const x = pts[k], y = pts[k + 1], z = pts[k + 2];
+    if (up[j] !== up[j] || y < lo || y > hi || x < R.x0 || x > R.x1 || z < R.z0 || z > R.z1) continue;
+    const key = Math.floor(x / cell) + "," + Math.floor(z / cell); cells.set(key, (cells.get(key) ?? 0) + 1);
+  }
+  // "the thickest": the count that only 3 squares in 100 of the whole area beat (empty squares included)
+  const squares = (Math.floor(R.x1 / cell) - Math.floor(R.x0 / cell) + 1) * (Math.floor(R.z1 / cell) - Math.floor(R.z0 / cell) + 1);
+  const counts = [...cells.values()].sort((a, b) => a - b), at = Math.floor(0.97 * (squares - 1)) - (squares - counts.length), strong = at >= 0 ? counts[at] : 0;
+  const need = Math.max(6, 0.5 * strong), dense = new Set(); for (const [key, c] of cells) if (c >= need) dense.add(key);
+  const groups = [], seen = new Set();
+  for (const key of dense) {
+    if (seen.has(key)) continue; const g = [], todo = [key]; seen.add(key);
+    while (todo.length) {
+      const [ix, iz] = todo.pop().split(",").map(Number); g.push([ix, iz]);
+      for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) { const m = ix + dx + "," + (iz + dz); if (dense.has(m) && !seen.has(m)) { seen.add(m); todo.push(m); } }
+    }
+    groups.push(g);
+  }
+  groups.sort((a, b) => b.length - a.length); if (!groups.length || groups[0].length < 6) return null;
+  const kept = groups.filter((g) => g.length >= Math.max(4, 0.35 * groups[0].length)).flat();
+  return { x0: Math.min(...kept.map((q) => q[0])) * cell, x1: (Math.max(...kept.map((q) => q[0])) + 1) * cell, z0: Math.min(...kept.map((q) => q[1])) * cell, z1: (Math.max(...kept.map((q) => q[1])) + 1) * cell, squares: kept.length, groups: groups.slice(0, 8).map((g) => g.length) };
+}
+const evPc = (sorted, q) => sorted[Math.floor(q * (sorted.length - 1))];
+// Where the four elevations start out the first time: close in round the buildings, each standing just in front of
+// the walls and looking at them, so the building is what is drawn sharp and the trees are behind it, not in front.
+// (Out where the 3D view's camera was they would look from outside the scan, through its trees, haze and sky.) If no
+// walls can be made out they stand round the middle half of the scan instead. If the 3D view was zoomed in on part
+// of the scan, it is that part they stand round.
+function evStartInside(half, pw, ph) {
+  const sb = evScanBox(), t = controls.target; if (!sb) return false;
+  const hv = half * 1.3, view = { x0: t.x - hv, x1: t.x + hv, z0: t.z - hv, z1: t.z + hv }, meet = (a, c) => ({ x0: Math.max(a.x0, c.x0), x1: Math.min(a.x1, c.x1), z0: Math.max(a.z0, c.z0), z1: Math.min(a.z1, c.z1) });
+  const big = (q) => q && q.x1 - q.x0 > 2 && q.z1 - q.z0 > 2, grow = (q, m) => ({ x0: q.x0 - m, x1: q.x1 + m, z0: q.z0 - m, z1: q.z1 + m });
+  const seen = meet(sb, view), walls = evWallBox(big(seen) ? seen : null) ?? evWallBox(null);
+  let b;
+  if (big(walls)) b = grow(walls, 2);                         // two metres clear of the walls
+  else {
+    const mx = (sb.x0 + sb.x1) / 2, mz = (sb.z0 + sb.z1) / 2, qx = (sb.inner.x1 - sb.inner.x0) * 0.3, qz = (sb.inner.z1 - sb.inner.z0) * 0.3;
+    b = { x0: mx - qx, x1: mx + qx, z0: mz - qz, z1: mz + qz }; const part = meet(b, view); if (big(part)) b = part;
+  }
+  if (!(b.x1 - b.x0 > 0.5 && b.z1 - b.z0 > 0.5)) return false;
+  elev.start = { walls: !!walls, box: b };                   // (for the curious, and for tests)
+  // how tall: from just under the ground to the top of nearly everything that stands in that footprint
+  const ys = []; for (let k = 0; k < sb.pts.length; k += 3) if (sb.pts[k] >= b.x0 && sb.pts[k] <= b.x1 && sb.pts[k + 2] >= b.z0 && sb.pts[k + 2] <= b.z1) ys.push(sb.pts[k + 1]);
+  if (ys.length < 10) return false; ys.sort((a, c) => a - c);
+  let lo = evPc(ys, 0.02), hi = evPc(ys, 0.985) + 0.75; if (groundY - 0.3 > lo - 3 && groundY - 0.3 < hi - 1) lo = groundY - 0.3;
+  if (hi - lo < 2) hi = lo + 2;
+  elev.c.set((b.x0 + b.x1) / 2, (lo + hi) / 2, (b.z0 + b.z1) / 2); elev.top = (hi - lo) / 2; elev.bot = -elev.top;
+  const corners = [[b.x0, b.z0], [b.x0, b.z1], [b.x1, b.z0], [b.x1, b.z1]].map(([x, z]) => new THREE.Vector3(x - elev.c.x, 0, z - elev.c.z));
+  let wide = 0;
+  for (let i = 0; i < 4; i++) {
+    const n = evN(i), r = evRight(i), along = corners.map((q) => q.dot(r));
+    elev.cut[i] = Math.max(0.5, ...corners.map((q) => q.dot(n))); elev.l[i] = Math.min(...along); elev.r[i] = Math.max(...along); wide = Math.max(wide, elev.r[i] - elev.l[i]);
+  }
+  elev.mpp = Math.max(wide / (pw * 0.86), (elev.top - elev.bot) / (ph * 0.6));
+  // how far to draw: through to the far side of the scan, so the trees behind are there as a backdrop, but not the
+  // haze and far-off background beyond it
+  const far = [[sb.x0, sb.z0], [sb.x0, sb.z1], [sb.x1, sb.z0], [sb.x1, sb.z1]].map(([x, z]) => new THREE.Vector3(x - elev.c.x, 0, z - elev.c.z));
+  elev.far = 0; for (let i = 0; i < 4; i++) { const n = evN(i); elev.far = Math.max(elev.far, Math.ceil(elev.cut[i] + Math.max(...far.map((q) => -q.dot(n))))); }
+  return true;
 }
 // The two ends of elevation i's cut line (its crop's left and right), and the middle of the cut, on the ground.
 function evLine(i) { const o = elev.c.clone().addScaledVector(evN(i), elev.cut[i]), r = evRight(i); return [o.clone().addScaledVector(r, elev.l[i]), o.clone().addScaledVector(r, elev.r[i])]; }
@@ -3341,7 +3432,7 @@ $("wDone").onclick = wizClose;
 $("bWiz").onclick = () => (wiz.open && !$("wiz").classList.contains("hidden") ? wizClose() : wizGo(splat ? 1 : 0));
 
 // handle for scripting and tests in the browser console
-window.MassSplat = { THREE, get camera() { return camera; }, persp, ortho, setParallel, controls, scene, spark, speed, lod, perf: perfText, fullOnScreen, pickAt: (x, y) => { setRay({ clientX: x, clientY: y }); return pickSplat(); }, fitSurface, findUp, scanBytes, elev, evOpen, evClose, evExport, evPanels, evSizes, evMapFit, evLine, importModel, get models() { return models; }, modelGroup, shTurnMatrix, shTurned, SH_LEVELS, get splat() { return splat; }, get masses() { return masses; }, get voids() { return voids; }, healMeshes, processRemove, job, get removal() { return { waiting: waiting().length, voids: voids.length, cut: cutSaved.size, healed: healMeshes.size, faint: dimEdit.children.length, hiding: cutEdit.children.length }; }, get groundY() { return groundY; }, get poly() { return poly; }, writeSplat: (...a) => writeSplat(...a), get vcb() { return vcb; }, get level() { return level; }, get work() { return work; }, get wizStep() { return wiz.step; }, healNotes, paint, sampler: () => screenSampler(),
+window.MassSplat = { THREE, get camera() { return camera; }, persp, ortho, setParallel, controls, scene, spark, speed, lod, perf: perfText, fullOnScreen, pickAt: (x, y) => { setRay({ clientX: x, clientY: y }); return pickSplat(); }, fitSurface, findUp, scanBytes, elev, evOpen, evClose, evExport, evPanels, evSizes, evMapFit, evLine, evScanBox, evWallBox, importModel, get models() { return models; }, modelGroup, shTurnMatrix, shTurned, SH_LEVELS, get splat() { return splat; }, get masses() { return masses; }, get voids() { return voids; }, healMeshes, processRemove, job, get removal() { return { waiting: waiting().length, voids: voids.length, cut: cutSaved.size, healed: healMeshes.size, faint: dimEdit.children.length, hiding: cutEdit.children.length }; }, get groundY() { return groundY; }, get poly() { return poly; }, writeSplat: (...a) => writeSplat(...a), get vcb() { return vcb; }, get level() { return level; }, get work() { return work; }, get wizStep() { return wiz.step; }, healNotes, paint, sampler: () => screenSampler(),
   addMass(m) { pushHistory(); const n = { roof: "flat", pitch: 40, ridge: "w", kind: "mass", ...m, id: nextId++ }; masses.push(n); rebuild(); return n.id; },
   setMat(id, mat) { const m = byId(id); if (m) { m.mat = mat; rebuild(); updatePrompt(); } }, MATS };
 wizGo(0);

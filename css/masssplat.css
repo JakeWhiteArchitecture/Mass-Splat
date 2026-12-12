@@ -131,7 +131,7 @@ body.clean #cleanTip { display:block; }
 #evMapHead button { background:none; border:0; color:var(--text); padding:1px 7px; border-radius:4px; font-size:14px; line-height:1.2; } #evMapHead button:hover { background:var(--bar2); }
 #evMapBody { position:relative; background:#fff; touch-action:none; } #evMap:not(.open) #evMapBody, #evMap:not(.open) #evMapBig { display:none; }
 #evMapBody canvas, #evMapBody svg { position:absolute; inset:0; width:100%; height:100%; }
-#evMap.stale #evMapHead span::after { content:" · drawing…"; text-transform:none; letter-spacing:0; font-weight:400; }
+#evMap.open.stale #evMapHead span::after { content:" · drawing…"; text-transform:none; letter-spacing:0; font-weight:400; }
 #evMapSvg { cursor:grab; } #evMapSvg.align { cursor:crosshair; }
 #evMapSvg .cut { stroke:var(--c); stroke-width:2.5; fill:none; stroke-linecap:round; } #evMapSvg .arrow { fill:var(--c); stroke-width:1.5; }
 #evMapSvg .tick { stroke:var(--c); stroke-width:1.5; }
