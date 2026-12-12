@@ -103,3 +103,35 @@ body.clean #cleanTip { display:block; }
 #mdHidden:empty, #mdHiddenCount:empty { display:none; }
 .chip { background:var(--bar2); border:1px solid var(--line); border-radius:10px; padding:2px 8px; font-size:11px; color:var(--text); }
 .chip:hover { border-color:var(--acc); }
+
+/* four elevations */
+#elev { position:fixed; inset:38px 0 0 0; background:#14161a; z-index:4; display:flex; flex-direction:column; }
+#evGrid { flex:1; min-height:0; position:relative; display:grid; grid-template-columns:1fr 1fr; grid-template-rows:1fr 1fr; gap:3px; }
+.ev { position:relative; overflow:hidden; background:#fff; min-width:0; min-height:0; touch-action:none; }
+.ev.moving { cursor:move; }
+.ev canvas, #evPlan canvas, #evPlan svg { position:absolute; inset:0; width:100%; height:100%; }
+.ev.stale::after { content:"drawing…"; position:absolute; right:8px; top:8px; z-index:3; font-size:11px; color:#fff; background:rgba(22,24,28,.8); padding:2px 8px; border-radius:9px; }
+.evLabel { position:absolute; left:8px; top:8px; z-index:3; background:rgba(22,24,28,.88); color:#fff; padding:3px 9px; border-radius:5px; font-weight:600; font-size:12px; pointer-events:none; }
+.evCrop { position:absolute; box-sizing:border-box; border:1px dashed var(--acc); box-shadow:0 0 0 4000px rgba(20,22,26,.5); pointer-events:none; z-index:1; }
+.evCrop i { position:absolute; pointer-events:auto; touch-action:none; }
+.evCrop i.t, .evCrop i.b { left:0; right:0; height:12px; cursor:ns-resize; } .evCrop i.t { top:-6px; } .evCrop i.b { bottom:-6px; }
+.evCrop i.l, .evCrop i.r { top:0; bottom:0; width:12px; cursor:ew-resize; } .evCrop i.l { left:-6px; } .evCrop i.r { right:-6px; }
+.evDim { position:absolute; right:4px; top:4px; font-size:11px; color:#fff; background:rgba(22,24,28,.8); padding:1px 6px; border-radius:4px; white-space:nowrap; }
+.evCut { position:absolute; left:50%; bottom:8px; transform:translateX(-50%); z-index:3; display:flex; gap:5px; align-items:center; background:rgba(22,24,28,.92); padding:4px 6px; border-radius:7px; font-size:12px; white-space:nowrap; }
+.evCut input { width:64px; } .evCut .btn { padding:3px 8px; }
+#evPlan { position:absolute; inset:0; z-index:4; background:#fff; cursor:crosshair; }
+#evPlan svg line.c { stroke:#e0453a; stroke-width:2; } #evPlan svg line.cut { stroke:#1f6feb; stroke-width:2; }
+#evPlan svg line.wall { stroke:#f08a24; stroke-width:2; stroke-dasharray:6 4; } #evPlan svg circle.pt { fill:#f08a24; stroke:#fff; stroke-width:1.5; }
+#evPlan svg text { fill:#1f6feb; font:700 13px system-ui; paint-order:stroke; stroke:#fff; stroke-width:3px; }
+#evBar { flex:none; display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:7px 10px; background:var(--bar); border-top:1px solid var(--line); }
+#evBar label { display:flex; align-items:center; gap:5px; color:var(--dim); white-space:nowrap; } #evBar input[type=number] { width:60px; }
+#evTwist { min-width:44px; text-align:center; font-variant-numeric:tabular-nums; }
+/* the hint takes whatever room is left over, and none if there is none: the buttons never get pushed off */
+#evHint { color:var(--dim); font-size:12px; flex:1 1 0; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:right; }
+#evBar .btn, #evBar select { flex:none; white-space:nowrap; }
+#evExport { top:50%; left:50%; transform:translate(-50%,-50%); width:380px; padding:14px 16px; z-index:8; }
+#evList { margin:8px 0; font-size:12px; } #evList div { display:grid; grid-template-columns:52px 1fr; gap:0 8px; margin:4px 0; } #evList i { grid-column:2; font-style:normal; color:var(--dim); }
+#evWarn { color:#ff8a80; font-size:12px; line-height:1.35; } #evWarn:empty { display:none; }
+body.elev #view { visibility:hidden; }
+body.elev #tools, body.elev #hud, body.elev .card:not(#evExport) { display:none !important; }
+body.elev #top .tb:not(#bElev) { opacity:.35; pointer-events:none; }

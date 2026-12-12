@@ -98,6 +98,13 @@ scene.add(grid);
 const massGroup = new THREE.Group(); scene.add(massGroup);
 const modelGroup = new THREE.Group(); scene.add(modelGroup);   // imported OBJ / FBX models
 let models = [], curModel = null, pendingModels = [], modelSeq = 0;
+// The four-elevation mode's settings (see "Four elevations").
+// c: the spot all four look at · mpp: metres per screen pixel · twist: degrees, anticlockwise seen from above ·
+// cut: how far in front of the centre each view is cut (m) · far: how deep beyond the cut is drawn (0: all) ·
+// top, bot, l, r: the crop, in metres from the centre (top and bottom shared, left and right per view)
+const elev = { on: false, set: false, c: new THREE.Vector3(), mpp: 0.02, twist: 0, cut: [10, 10, 10, 10], far: 0, top: 3, bot: -3, l: [-5, -5, -5, -5], r: [5, 5, 5, 5],
+  mass: true, bg: "white", scale: 100, dpi: 150, as: "png", move: false, gen: 0, plan: null, hover: 0 };
+
 const removeGroup = new THREE.Group(); scene.add(removeGroup);
 // Remove boxes that are waiting to be processed show the splats inside them at half strength (dimEdit), so you can
 // see what will go. Once processed, the splats are made transparent in the scan's data (see applyDataCuts); cutEdit
@@ -146,7 +153,7 @@ function setParallel(on) {
 }
 // How far away the camera is, for things that scale with it (in parallel view: how far a perspective one would be).
 const camDist = (p) => Math.max(1e-3, camera.position.distanceTo(p));
-addEventListener("resize", resize); resize();
+addEventListener("resize", () => { if (elev.on) evTouch(); else resize(); }); resize();
 renderer.setAnimationLoop(frame);   // see "Speed" below
 
 // ---------- Working note ----------
@@ -239,6 +246,7 @@ addEventListener("dragover", (e) => e.preventDefault());
 addEventListener("drop", (e) => {
   e.preventDefault();
   const f = e.dataTransfer.files[0]; if (!f) return;
+  if (elev.on) evClose();
   if ([...e.dataTransfer.files].some((x) => /\.(obj|fbx)$/i.test(x.name))) return importModel([...e.dataTransfer.files]);
   if (f.name.endsWith(".json")) openProject(f); else loadSplat(f);
 });
@@ -531,7 +539,7 @@ $("smoothEdges").onchange = (e) => {
 };
 
 function frame() {
-  if (job.hold) { speed.lastFrame = performance.now(); return; }   // mid-job: leave the picture as it is, all the time goes to the job
+  if (job.hold || elev.on) { speed.lastFrame = performance.now(); return; }   // mid-job: leave the picture as it is, all the time goes to the job (and the four elevations draw themselves)
   const now = performance.now(), dt = now - speed.lastFrame; speed.lastFrame = now;
   controls.update();
   // "moving" means a drag in the view, or the camera turning or shifting by more than about a tenth of a degree this
@@ -2207,6 +2215,7 @@ addEventListener("keydown", (e) => {
   keys.ctrl = e.ctrlKey || e.metaKey; keys.shift = e.shiftKey;
   // typing in a text or number box, or choosing from a list, isn't a shortcut; ticking a box shouldn't block them
   if (e.target.matches("input[type=number],input[type=text],textarea,select")) return;
+  if (elev.on) return evKey(e);
   // typed sizes while drawing (millimetres), SketchUp style
   if (drawingNow()) {
     if (/^[0-9.,]$/.test(e.key)) { vcb += e.key; updateHud(); e.preventDefault(); return; }
@@ -2311,7 +2320,7 @@ function applySplatState(s) {
   splat.position.fromArray(s.position); splat.quaternion.fromArray(s.quaternion); splat.scale.setScalar(s.scale);
 }
 $("bSave").onclick = () => {
-  const data = { app: "MassSplat", version: 1, level, groundY, splat: splatState(), masses, voids, nextId, paint: paint.strokes, models: models.map(modelState),
+  const data = { app: "MassSplat", version: 1, level, groundY, splat: splatState(), masses, voids, nextId, paint: paint.strokes, models: models.map(modelState), elevations: evState(),
     camera: { position: camera.position.toArray(), target: controls.target.toArray(), fov: persp.fov, parallel: camera === ortho } };
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 1)], { type: "application/json" }));
@@ -2322,6 +2331,7 @@ $("projFile").onchange = (e) => e.target.files[0] && openProject(e.target.files[
 async function openProject(file) {
   const d = JSON.parse(await file.text());
   paint.strokes = d.paint || []; rebuildPaint();
+  evApply(d.elevations);
   pendingModels = d.models || []; for (const m of models) applyModelState(m);
   if (pendingModels.some((pm) => !models.some((m) => m.name === pm.name))) setTimeout(() => updateHud("This project used " + pendingModels.map((pm) => pm.name).join(", ") + ": import it again (Model) and it goes back where it was."), 600);
   masses = d.masses || []; voids = d.voids || []; nextId = d.nextId || masses.length + 1; groundY = d.groundY ?? d.level ?? 0; setLevel(d.level || 0);
@@ -2526,6 +2536,314 @@ $("mdHidden").onclick = (e) => { const b = e.target.closest("[data-part]"); if (
 $("mdRemove").onclick = () => { if (curModel) removeModel(curModel); };
 $("mdClose").onclick = () => { if (mode === "parts" || mode === "placeModel") setMode("select", true); showModel(false); };
 
+// ---------- Four elevations ----------
+// The screen splits into four parallel (no perspective) views of the same spot, looking at it from the north, east,
+// south and west. They turn together, share one scale and one top and bottom, and each has its own left and right
+// crop and its own cutting plane: everything nearer the viewer than that plane is left out, so it can be stepped
+// forward past whatever stands in front. Spark keeps the splats in order for one viewpoint at a time, so the panels
+// are still pictures drawn one after another, each once the splats have been put in order for its view.
+const EV = [
+  { key: "N", name: "North", n: new THREE.Vector3(0, 0, -1) },   // n: from the centre towards the viewer
+  { key: "E", name: "East", n: new THREE.Vector3(1, 0, 0) },
+  { key: "S", name: "South", n: new THREE.Vector3(0, 0, 1) },
+  { key: "W", name: "West", n: new THREE.Vector3(-1, 0, 0) },
+];
+const evCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.001, 3000);
+const evPanels = [], evDirty = new Set();
+let evBusy = false, evKeep = null;
+const evN = (i) => EV[i].n.clone().applyAxisAngle(UP, THREE.MathUtils.degToRad(elev.twist));
+const evRight = (i) => new THREE.Vector3().crossVectors(UP, evN(i));   // screen-right in view i
+const evState = () => (elev.set ? { c: elev.c.toArray(), mpp: elev.mpp, twist: elev.twist, cut: elev.cut, far: elev.far, top: elev.top, bot: elev.bot, l: elev.l, r: elev.r, mass: elev.mass, bg: elev.bg, scale: elev.scale, dpi: elev.dpi } : undefined);
+function evApply(d) {
+  if (!d) return;
+  elev.c.fromArray(d.c); for (const k of ["mpp", "twist", "far", "top", "bot", "mass", "bg", "scale", "dpi"]) if (d[k] != null) elev[k] = d[k];
+  elev.cut = [...d.cut]; elev.l = [...d.l]; elev.r = [...d.r]; elev.set = true;
+  if (elev.on) evTouch();
+}
+EV.forEach((v, i) => {
+  const box = document.createElement("div"); box.className = "ev";
+  box.innerHTML = `<canvas></canvas><div class="evCrop"><i class="t" title="Drag: top of all four elevations"></i><i class="b" title="Drag: bottom of all four elevations"></i><i class="l" title="Drag: left edge of this elevation"></i><i class="r" title="Drag: right edge of this elevation"></i><span class="evDim"></span></div>
+    <div class="evLabel">${v.name} elevation</div>
+    <div class="evCut"><button class="btn" data-cut="1" title="Step this elevation's cutting plane back towards the viewer: more of what stands in front is drawn (Shift: 1 m)">◀ Back</button><input type="number" step="0.25" title="Where this elevation is cut, in metres in front of the centre. Everything nearer the viewer is left out."><span>m</span><button class="btn" data-cut="-1" title="Step it forward into the scene, past what stands in front (Shift: 1 m)">Forward ▶</button></div>`;
+  $("evGrid").appendChild(box);
+  const p = { box, canvas: box.querySelector("canvas"), crop: box.querySelector(".evCrop"), dim: box.querySelector(".evDim"), cutIn: box.querySelector("input"), shot: null };
+  p.ctx = p.canvas.getContext("2d"); evPanels.push(p);
+  box.addEventListener("pointerenter", () => (elev.hover = i));
+  box.addEventListener("wheel", (e) => { e.preventDefault(); elev.mpp = Math.min(2, Math.max(0.0005, elev.mpp * Math.pow(1.0015, e.deltaY))); evTouch(); }, { passive: false });
+  // the crop frame's edges
+  p.crop.addEventListener("pointerdown", (e) => {
+    const edge = e.target.tagName === "I" ? e.target.className : ""; if (!edge) return;
+    e.stopPropagation(); e.preventDefault(); const h = e.target; h.setPointerCapture(e.pointerId);
+    const move = (ev) => {
+      const r = box.getBoundingClientRect(), x = (ev.clientX - r.left - r.width / 2) * elev.mpp, y = (r.height / 2 - (ev.clientY - r.top)) * elev.mpp, min = 24 * elev.mpp;
+      if (edge === "t") elev.top = Math.max(elev.bot + min, y); if (edge === "b") elev.bot = Math.min(elev.top - min, y);
+      if (edge === "l") elev.l[i] = Math.min(elev.r[i] - min, x); if (edge === "r") elev.r[i] = Math.max(elev.l[i] + min, x);
+      evLayout();
+    };
+    const up = () => { h.removeEventListener("pointermove", move); h.removeEventListener("pointerup", up); };
+    h.addEventListener("pointermove", move); h.addEventListener("pointerup", up);
+  });
+  // "Move centre": drag the picture under the frame
+  box.addEventListener("pointerdown", (e) => {
+    if (!elev.move || e.button !== 0 || e.target.closest(".evCut")) return;
+    box.setPointerCapture(e.pointerId); let last = [e.clientX, e.clientY];
+    const move = (ev) => { elev.c.addScaledVector(evRight(i), -(ev.clientX - last[0]) * elev.mpp); elev.c.y += (ev.clientY - last[1]) * elev.mpp; last = [ev.clientX, ev.clientY]; evTouch(); };
+    const up = () => { box.removeEventListener("pointermove", move); box.removeEventListener("pointerup", up); };
+    box.addEventListener("pointermove", move); box.addEventListener("pointerup", up);
+  });
+  box.querySelectorAll("[data-cut]").forEach((b) => (b.onclick = (e) => { elev.cut[i] += +b.dataset.cut * (e.shiftKey ? 1 : 0.25); evTouch([i]); }));
+  p.cutIn.onchange = () => { elev.cut[i] = +p.cutIn.value || 0; evTouch([i]); };
+});
+// Point the elevation camera for view i at the centre, showing l..r by b..t metres round it.
+function evAim(i, l, r, b, t) {
+  const n = evN(i);
+  evCam.position.copy(elev.c).addScaledVector(n, elev.cut[i]); evCam.up.copy(UP); evCam.lookAt(evCam.position.clone().sub(n));
+  Object.assign(evCam, { left: l, right: r, bottom: b, top: t, near: 0.001, far: elev.far > 0 ? elev.far : 3000, zoom: 1 });
+  evCam.updateProjectionMatrix(); evCam.updateMatrixWorld(true);
+}
+// Draw the scene from the elevation camera at W x H on the main drawing surface, and keep at it until the splats are
+// in order for that view (and, for an export, until the whole scan is on screen). False if called off part-way.
+async function evShoot(W, H, off, full) {
+  if (renderer.getPixelRatio() !== 1) renderer.setPixelRatio(1);
+  const sz = renderer.getSize(new THREE.Vector2()); if (sz.x !== W || sz.y !== H) renderer.setSize(W, H, false);
+  placeSun(elev.c, Math.max(evCam.right - evCam.left, evCam.top - evCam.bottom) / 2); syncShadows();
+  const t0 = performance.now(), nap = (ms) => new Promise((r) => setTimeout(r, ms)); let draws = 0, waits = 0;
+  for (let clean = 0; draws < 120 && clean < 2;) {
+    updateShadows(); renderer.render(scene, evCam); draws++;
+    await nap(16); if (off?.()) return false;
+    // The splats are put in order in the background: until that is done there is nothing new to draw, so wait
+    // quietly rather than redraw. (The same while the whole scan is still on its way to the screen.)
+    for (let w = 0; w < 1500 && (spark.sorting || (spark.sortDirty && w < 20)); w++, waits++) { await nap(16); if (off?.()) return false; }
+    const whole = !full || fullOnScreen(); if (!whole) { await nap(60); if (off?.()) return false; }
+    clean = !spark.sorting && !spark.sortDirty && whole ? clean + 1 : 0;
+  }
+  renderer.render(scene, evCam);
+  elev.last = { draws: draws + 1, waits, ms: Math.round(performance.now() - t0) };   // (for the curious, and for tests)
+  return true;
+}
+// The crop frames and read-outs, from the numbers.
+function evLayout() {
+  evPanels.forEach((p, i) => {
+    const pw = p.box.clientWidth, ph = p.box.clientHeight, m = elev.mpp;
+    const x0 = pw / 2 + elev.l[i] / m, x1 = pw / 2 + elev.r[i] / m, y0 = ph / 2 - elev.top / m, y1 = ph / 2 - elev.bot / m;
+    Object.assign(p.crop.style, { left: x0 + "px", top: y0 + "px", width: x1 - x0 + "px", height: y1 - y0 + "px" });
+    p.dim.textContent = `${(elev.r[i] - elev.l[i]).toFixed(2)} × ${(elev.top - elev.bot).toFixed(2)} m`;
+    if (document.activeElement !== p.cutIn) p.cutIn.value = +elev.cut[i].toFixed(2);
+    p.box.classList.toggle("moving", elev.move);
+  });
+  $("evTwist").textContent = `${elev.twist > 0 ? "+" : ""}${+elev.twist.toFixed(1)}°`;
+  $("evMove").classList.toggle("on", elev.move);
+  if (document.activeElement !== $("evFar")) $("evFar").value = elev.far > 0 ? elev.far : "";
+  $("evMass").checked = elev.mass;
+}
+// Something changed: redraw these views (all four unless told). Until each is redrawn, its last picture is slid and
+// scaled to where it now belongs, so zooming and moving the centre answer at once.
+function evTouch(which) {
+  elev.gen++; (which ?? [0, 1, 2, 3]).forEach((i) => evDirty.add(i));
+  evLayout();
+  evPanels.forEach((p, i) => {
+    p.box.classList.toggle("stale", evDirty.has(i));
+    const sh = p.shot; if (!sh || !evDirty.has(i) || sh.twist !== elev.twist) return;
+    const pw = p.canvas.width, ph = p.canvas.height, k = sh.mpp / elev.mpp, px = pw / Math.max(1, p.box.clientWidth) / elev.mpp;
+    const d = sh.c.clone().sub(elev.c), w = sh.img.width * k, h = sh.img.height * k;
+    p.ctx.fillStyle = "#fff"; p.ctx.fillRect(0, 0, pw, ph);
+    p.ctx.drawImage(sh.img, pw / 2 + d.dot(evRight(i)) * px - w / 2, ph / 2 - d.y * px - h / 2, w, h);
+  });
+  evPump();
+}
+async function evPump() {
+  if (evBusy || !elev.on) return; evBusy = true;
+  try {
+    while (elev.on && !elev.plan && evDirty.size && !job.on) {
+      const g = elev.gen; await new Promise((r) => setTimeout(r, 60));
+      if (g !== elev.gen || !elev.on || elev.plan || job.on) continue;   // still being changed: wait for it to stop
+      const i = evDirty.has(elev.hover) ? elev.hover : Math.min(...evDirty), p = evPanels[i];
+      const pw = p.box.clientWidth, ph = p.box.clientHeight, W = Math.max(2, Math.round(pw * fullPR)), H = Math.max(2, Math.round(ph * fullPR)), m = elev.mpp;
+      evAim(i, -pw / 2 * m, pw / 2 * m, -ph / 2 * m, ph / 2 * m);
+      if (!(await evShoot(W, H, () => g !== elev.gen || !elev.on))) continue;
+      if (p.canvas.width !== W || p.canvas.height !== H) { p.canvas.width = W; p.canvas.height = H; }
+      p.ctx.drawImage(renderer.domElement, 0, 0);
+      const img = p.shot?.img ?? document.createElement("canvas"); img.width = W; img.height = H; img.getContext("2d").drawImage(renderer.domElement, 0, 0);
+      p.shot = { c: elev.c.clone(), mpp: m, twist: elev.twist, img };
+      evDirty.delete(i); p.box.classList.remove("stale");
+    }
+  } finally { evBusy = false; }
+}
+function evOpen() {
+  if (elev.on) return;
+  elev.on = true; document.body.classList.add("elev"); $("elev").classList.remove("hidden"); $("bElev").classList.add("on");
+  if (mode !== "select") setMode("select", true);
+  if (selected != null) select(null);
+  if (!elev.set) {                                           // first time: look at what the view was looking at, about as large
+    const d = camDist(controls.target), half = d * halfTan(), pw = evPanels[0].box.clientWidth || 500, ph = evPanels[0].box.clientHeight || 300;
+    elev.c.copy(controls.target); elev.mpp = half * 2.1 / ph; elev.cut = [d, d, d, d];
+    elev.top = half * 0.85; elev.bot = -half * 0.85;
+    const g = groundY - 0.3 - elev.c.y; if (g > elev.bot && g < elev.top - 1) elev.bot = g;   // start the crop just below the ground, if it is in view
+    const hw = Math.min(half * 1.3, pw * elev.mpp * 0.44); elev.l = [-hw, -hw, -hw, -hw]; elev.r = [hw, hw, hw, hw];
+    elev.set = true;
+  }
+  const hide = [grid, guides, markers, removeGroup, partGlow];
+  evKeep = { vis: [...hide, massGroup, modelGroup].map((o) => [o, o.visible]), bg: scene.background, radial: spark.sortRadial };
+  hide.forEach((o) => (o.visible = false)); massGroup.visible = modelGroup.visible = elev.mass;
+  scene.background = new THREE.Color(0xffffff); spark.sortRadial = false;
+  speed.exporting = true; syncCuts();                        // (no faint "waiting to be removed" zones in an elevation)
+  evTouch();
+}
+function evClose() {
+  if (!elev.on) return;
+  evPlanClose(); $("evExport").classList.add("hidden");
+  elev.on = false; elev.gen++; evDirty.clear(); document.body.classList.remove("elev"); $("elev").classList.add("hidden"); $("bElev").classList.remove("on");
+  for (const [o, v] of evKeep.vis) o.visible = v; scene.background = evKeep.bg; spark.sortRadial = evKeep.radial;
+  speed.exporting = false; syncCuts();
+  renderer.setPixelRatio(fullPR); speed.pr = fullPR; resize(); spark.sortedCenter.set(1e9, 1e9, 1e9);
+}
+const evTurn = (deg) => { elev.twist = ((elev.twist + deg + 180) % 360 + 360) % 360 - 180; evTouch(); };
+function evKey(e) {
+  if (e.key === "Escape") { if (elev.plan) evPlanClose(); else if (!$("evExport").classList.contains("hidden")) $("evExport").classList.add("hidden"); else evClose(); }
+  else if (e.key === "ArrowLeft") evTurn(+$("evStep").value); else if (e.key === "ArrowRight") evTurn(-$("evStep").value);
+  else return; e.preventDefault();
+}
+$("bElev").onclick = () => (elev.on ? evClose() : evOpen());
+$("evDone").onclick = evClose;
+$("evL").onclick = () => evTurn(+$("evStep").value); $("evR").onclick = () => evTurn(-$("evStep").value);
+$("evMove").onclick = () => { elev.move = !elev.move; evLayout(); };
+$("evFar").onchange = (e) => { elev.far = Math.max(0, +e.target.value || 0); evTouch(); };
+$("evMass").onchange = (e) => { elev.mass = e.target.checked; massGroup.visible = modelGroup.visible = elev.mass; evTouch(); };
+
+// "Align to a wall": a plan (seen from above, north of the four views at the top) to click two points along a wall
+// in. The four views then turn the least they have to for one of them to face that wall square on.
+function evPlanXY() { const up = evN(0); return { up, right: new THREE.Vector3().crossVectors(new THREE.Vector3(0, -1, 0), up) }; }
+async function evPlanPaint() {
+  const pl = elev.plan; if (!pl) return; const g = ++pl.gen;
+  await new Promise((r) => setTimeout(r, 60)); if (elev.plan !== pl || g !== pl.gen) return;
+  while (evBusy) await new Promise((r) => setTimeout(r, 30));   // (a view half-way through being drawn finishes or gives up first)
+  if (elev.plan !== pl || g !== pl.gen) return;
+  const box = $("evPlan"), cv = box.querySelector("canvas"), pw = box.clientWidth, ph = box.clientHeight, W = Math.round(pw * fullPR), H = Math.round(ph * fullPR), m = pl.mpp;
+  // from just above the top of the crop (plus a storey or two), so far-off sky splats overhead do not blot it out
+  evCam.position.copy(elev.c); evCam.position.y += Math.max(elev.top, 0) + 8; evCam.up.copy(evN(0)); evCam.lookAt(evCam.position.clone().sub(UP));
+  Object.assign(evCam, { left: -pw / 2 * m, right: pw / 2 * m, bottom: -ph / 2 * m, top: ph / 2 * m, near: 0.001, far: 3000, zoom: 1 }); evCam.updateProjectionMatrix(); evCam.updateMatrixWorld(true);
+  if (!(await evShoot(W, H, () => elev.plan !== pl || g !== pl.gen))) return;
+  cv.width = W; cv.height = H; cv.getContext("2d").drawImage(renderer.domElement, 0, 0); pl.drawn = m;
+  evPlanMarks();
+}
+function evPlanMarks(mouse) {
+  const pl = elev.plan; if (!pl) return;
+  const box = $("evPlan"), pw = box.clientWidth, ph = box.clientHeight, m = pl.mpp, { up, right } = evPlanXY();
+  const xy = (d) => [pw / 2 + d.dot(right) / m, ph / 2 - d.dot(up) / m];
+  let h = `<line x1="${pw / 2 - 9}" y1="${ph / 2}" x2="${pw / 2 + 9}" y2="${ph / 2}" class="c"/><line x1="${pw / 2}" y1="${ph / 2 - 9}" x2="${pw / 2}" y2="${ph / 2 + 9}" class="c"/>`;
+  EV.forEach((v, i) => {                                     // where each view is cut, and how wide it is
+    const n = evN(i).multiplyScalar(elev.cut[i]), r = evRight(i), a = xy(n.clone().addScaledVector(r, elev.l[i])), b = xy(n.clone().addScaledVector(r, elev.r[i])), t = xy(n.clone().addScaledVector(evN(i), 14 * m));
+    h += `<line x1="${a[0]}" y1="${a[1]}" x2="${b[0]}" y2="${b[1]}" class="cut"/><text x="${t[0]}" y="${t[1] + 4}" text-anchor="middle">${v.key}</text>`;
+  });
+  const pts = [...pl.pts]; if (mouse && pts.length === 1) pts.push(mouse);
+  if (pts.length === 2) h += `<line x1="${pts[0][0]}" y1="${pts[0][1]}" x2="${pts[1][0]}" y2="${pts[1][1]}" class="wall"/>`;
+  for (const q of pl.pts) h += `<circle cx="${q[0]}" cy="${q[1]}" r="4" class="pt"/>`;
+  box.querySelector("svg").innerHTML = h;
+  $("evPlanTip").textContent = pl.pts.length ? "Now click a second point further along the same wall" : "Plan: click a point on a wall (wheel zooms · Esc cancels)";
+}
+function evPlanOpen() {
+  if (elev.plan) return evPlanClose();
+  // large enough to show where all four views are cut from, and no larger
+  const reach = Math.max(...elev.cut.map(Math.abs), ...elev.l.map(Math.abs), ...elev.r.map(Math.abs), 2) * 1.2, box = $("evGrid");
+  elev.gen++; elev.plan = { mpp: Math.min(4, Math.max(0.001, reach / (Math.min(box.clientWidth, box.clientHeight) / 2))), pts: [], gen: 0 }; $("evPlan").classList.remove("hidden"); $("evAlign").classList.add("on"); evPlanMarks(); evPlanPaint();
+}
+function evPlanClose() { if (!elev.plan) return; elev.plan = null; $("evPlan").classList.add("hidden"); $("evAlign").classList.remove("on"); if (elev.on) evTouch(); }
+$("evAlign").onclick = evPlanOpen;
+$("evPlan").addEventListener("wheel", (e) => { e.preventDefault(); const pl = elev.plan; if (!pl) return; pl.mpp = Math.min(4, Math.max(0.001, pl.mpp * Math.pow(1.0015, e.deltaY))); pl.pts = []; evPlanMarks(); evPlanPaint(); }, { passive: false });
+$("evPlan").addEventListener("pointermove", (e) => { const r = $("evPlan").getBoundingClientRect(); evPlanMarks([e.clientX - r.left, e.clientY - r.top]); });
+$("evPlan").addEventListener("click", (e) => {
+  const pl = elev.plan; if (!pl) return; const r = $("evPlan").getBoundingClientRect(); pl.pts.push([e.clientX - r.left, e.clientY - r.top]);
+  if (pl.pts.length < 2) return evPlanMarks();
+  const [a, b] = pl.pts, { up, right } = evPlanXY(), v = right.clone().multiplyScalar(b[0] - a[0]).addScaledVector(up, -(b[1] - a[1]));
+  if (v.length() < 6) { pl.pts.pop(); return; }                // (the same spot twice: no direction in that)
+  const r0 = evRight(0); let turn = THREE.MathUtils.radToDeg(Math.atan2(new THREE.Vector3().crossVectors(r0, v).dot(UP), r0.dot(v)));
+  turn = ((turn + 45) % 90 + 90) % 90 - 45;                   // the least turn that squares one of the four views to the wall
+  evPlanClose(); evTurn(turn);
+});
+
+// Export: a drawing scale and a resolution turn the crop, which is in metres, into pixels. The height comes out the
+// same for all four; each width follows its own crop. The files carry their resolution, so they place at true scale.
+function evSizes() {
+  const ppm = elev.dpi / 0.0254 / elev.scale;               // pixels per metre of the real thing
+  return { ppm, h: Math.max(1, Math.round((elev.top - elev.bot) * ppm)), w: EV.map((v, i) => Math.max(1, Math.round((elev.r[i] - elev.l[i]) * ppm))) };
+}
+const evMaxPx = () => Math.min(8192, renderer.capabilities.maxTextureSize);
+function evDialog() {
+  const z = evSizes(), big = Math.max(z.h, ...z.w), max = evMaxPx();
+  for (const [id, v] of [["evScale", elev.scale], ["evDpi", Math.round(elev.dpi * 10) / 10], ["evHpx", z.h]]) if (document.activeElement !== $(id)) $(id).value = v;
+  $("evBg").value = elev.bg; $("evAs").value = elev.as;
+  $("evList").innerHTML = EV.map((v, i) => `<div><span>${v.name}</span><b>${z.w[i].toLocaleString()} × ${z.h.toLocaleString()} px</b><i>${(elev.r[i] - elev.l[i]).toFixed(2)} × ${(elev.top - elev.bot).toFixed(2)} m · ${((elev.r[i] - elev.l[i]) / elev.scale * 1000).toFixed(0)} × ${((elev.top - elev.bot) / elev.scale * 1000).toFixed(0)} mm on paper</i></div>`).join("");
+  $("evWarn").textContent = big > max ? `Too large for this graphics card (${max.toLocaleString()} px a side at most): lower the resolution, use a smaller scale, or tighten the crop.` : "";
+  $("evGo").disabled = big > max;
+}
+$("evExportBtn").onclick = () => { $("evExport").classList.remove("hidden"); evDialog(); };
+$("evCancel").onclick = () => $("evExport").classList.add("hidden");
+$("evScale").oninput = (e) => { const v = +e.target.value; if (v > 0) { elev.scale = v; evDialog(); } };
+$("evDpi").oninput = (e) => { const v = +e.target.value; if (v > 0) { elev.dpi = v; evDialog(); } };
+$("evHpx").oninput = (e) => { const v = +e.target.value; if (v > 0) { elev.dpi = v * 0.0254 * elev.scale / (elev.top - elev.bot); evDialog(); } };   // a height in pixels fixes the resolution
+$("evBg").onchange = (e) => (elev.bg = e.target.value); $("evAs").onchange = (e) => (elev.as = e.target.value);
+$("evGo").onclick = () => evExport();
+
+const crcTable = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+// A PNG with its resolution written in (a "pHYs" note straight after the header), so programs open it at true size.
+function pngWithDpi(png, dpi) {
+  const ppm = Math.round(dpi / 0.0254), chunk = new Uint8Array(21), v = new DataView(chunk.buffer);
+  v.setUint32(0, 9); chunk.set([112, 72, 89, 115], 4); v.setUint32(8, ppm); v.setUint32(12, ppm); chunk[16] = 1;
+  let c = 0xffffffff; for (let i = 4; i < 17; i++) c = crcTable[(c ^ chunk[i]) & 255] ^ (c >>> 8); v.setUint32(17, (c ^ 0xffffffff) >>> 0);
+  const out = new Uint8Array(png.length + 21); out.set(png.subarray(0, 33)); out.set(chunk, 33); out.set(png.subarray(33), 54); return out;
+}
+function saveBytes(bytes, name, type) {
+  const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([bytes], { type })); a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+}
+// Draw the four crops at full detail and save them. Returns the files (name, bytes, width, height).
+async function evExport(opts = {}) {
+  const z = evSizes(), base = (splatName.replace(/\.[^.]+$/, "") || "site"), files = [];
+  if (Math.max(z.h, ...z.w) > evMaxPx()) return files;
+  $("evExport").classList.add("hidden"); elev.gen++;
+  busy("Drawing the elevations…", true);
+  while (evBusy) await new Promise((r) => setTimeout(r, 30));
+  const lodWas = splat?.enableLod, mpr = spark.maxPixelRadius, bgWas = scene.background;
+  try {
+    if (splat && splat.enableLod) splat.enableLod = false;    // every splat, not the thinned copy
+    spark.maxPixelRadius = mpr * Math.max(1, z.ppm * elev.mpp / fullPR);   // (Spark caps a splat's size in pixels)
+    for (let i = 0; i < 4; i++) {
+      $("busyText").textContent = `Drawing the ${EV[i].name} elevation (${i + 1} of 4)…`;
+      const W = z.w[i], H = z.h, cv = document.createElement("canvas"); cv.width = W; cv.height = H;
+      const ctx = cv.getContext("2d", { willReadFrequently: elev.bg === "clear" });
+      evAim(i, elev.l[i], elev.r[i], elev.bot, elev.top);
+      scene.background = elev.bg === "scene" ? evKeep.bg : new THREE.Color(0xffffff);
+      await evShoot(W, H, null, true); ctx.drawImage(renderer.domElement, 0, 0);
+      if (elev.bg === "clear") {
+        // See-through background: the same picture on white and on black. Where the two differ, the background
+        // shows through by that much; the black one, divided by how solid each pixel is, is the colour.
+        const onWhite = ctx.getImageData(0, 0, W, H).data;
+        scene.background = new THREE.Color(0x000000); renderer.render(scene, evCam); ctx.clearRect(0, 0, W, H); ctx.drawImage(renderer.domElement, 0, 0);
+        const im = ctx.getImageData(0, 0, W, H), d = im.data;
+        for (let k = 0; k < d.length; k += 4) {
+          const a = Math.max(0, Math.min(1, 1 - (onWhite[k] - d[k] + onWhite[k + 1] - d[k + 1] + onWhite[k + 2] - d[k + 2]) / 765));
+          if (a > 0.002) { d[k] = Math.min(255, d[k] / a); d[k + 1] = Math.min(255, d[k + 1] / a); d[k + 2] = Math.min(255, d[k + 2] / a); }
+          d[k + 3] = Math.round(a * 255);
+        }
+        ctx.putImageData(im, 0, 0);
+      }
+      const blob = await new Promise((r) => cv.toBlob(r, "image/png"));
+      files.push({ name: `${base}-${EV[i].name.toLowerCase()}-elevation-1to${elev.scale}.png`, bytes: pngWithDpi(new Uint8Array(await blob.arrayBuffer()), elev.dpi), width: W, height: H });
+    }
+    if (!opts.quiet) {
+      if (elev.as === "zip") {
+        const { zipSync } = await import("three/addons/libs/fflate.module.js");
+        saveBytes(zipSync(Object.fromEntries(files.map((f) => [f.name, [f.bytes, { level: 0 }]]))), `${base}-elevations-1to${elev.scale}.zip`, "application/zip");
+      } else for (const f of files) { saveBytes(f.bytes, f.name, "image/png"); await new Promise((r) => setTimeout(r, 350)); }
+    }
+  } catch (e) { console.warn("elevation export failed", e); setTimeout(() => alert("Could not export the elevations: " + (e.message || e)), 50); }
+  finally {
+    if (splat && lodWas != null) splat.enableLod = lodWas; spark.maxPixelRadius = mpr; scene.background = elev.on ? new THREE.Color(0xffffff) : bgWas;
+    busy(); if (elev.on) evTouch();
+  }
+  return files;
+}
+
 // ---------- Save the scan as edited ----------
 // One .spz file holding the scan as it now stands: removed parts left out, bulges and flattening as edited, healed
 // patches and clone-brush strokes added in. It is written the way it sits here (level, to scale, ground at zero,
@@ -2630,13 +2948,13 @@ $("bSplatOut").onclick = async () => {
 const shadowCatcher = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.ShadowMaterial({ opacity: 0.38, depthWrite: false }));
 shadowCatcher.receiveShadow = true; shadowCatcher.renderOrder = 10; scene.add(shadowCatcher);   // drawn after the splats so they don't cover it
 const sunAt = new THREE.Vector3();
-function placeSun() {
+function placeSun(ct = controls.target, far = camera.position.distanceTo(controls.target)) {
   const az = THREE.MathUtils.degToRad(+$("sunAz").value), el = THREE.MathUtils.degToRad(+$("sunEl").value);
   // The shadow camera is stepped, not slid: it follows the orbit centre on a coarse grid and changes size in steps
   // of a quarter. Every time it changes, the shadows are redrawn and Spark goes through every splat of the scan
   // again; sliding it with every frame of a zoom or pan made those slow on a big scan.
-  const dist = Math.max(1e-3, camera.position.distanceTo(controls.target)), dq = Math.pow(1.25, Math.ceil(Math.log(dist) / Math.log(1.25)));
-  const grid4 = dq / 4, ct = controls.target, t = sunAt.set(Math.round(ct.x / grid4) * grid4, Math.round(ct.y / grid4) * grid4, Math.round(ct.z / grid4) * grid4);
+  const dist = Math.max(1e-3, far), dq = Math.pow(1.25, Math.ceil(Math.log(dist) / Math.log(1.25)));
+  const grid4 = dq / 4, t = sunAt.set(Math.round(ct.x / grid4) * grid4, Math.round(ct.y / grid4) * grid4, Math.round(ct.z / grid4) * grid4);
   const R = Math.max(20, dq * 3);
   // bearing measured from the scan's -z axis, clockwise seen from above
   sun.position.set(t.x + Math.sin(az) * Math.cos(el) * R, t.y + Math.sin(el) * R, t.z - Math.cos(az) * Math.cos(el) * R);
@@ -2875,7 +3193,7 @@ $("wDone").onclick = wizClose;
 $("bWiz").onclick = () => (wiz.open && !$("wiz").classList.contains("hidden") ? wizClose() : wizGo(splat ? 1 : 0));
 
 // handle for scripting and tests in the browser console
-window.MassSplat = { THREE, get camera() { return camera; }, persp, ortho, setParallel, controls, scene, spark, speed, lod, perf: perfText, fullOnScreen, pickAt: (x, y) => { setRay({ clientX: x, clientY: y }); return pickSplat(); }, fitSurface, findUp, scanBytes, importModel, get models() { return models; }, modelGroup, shTurnMatrix, shTurned, SH_LEVELS, get splat() { return splat; }, get masses() { return masses; }, get voids() { return voids; }, healMeshes, processRemove, job, get removal() { return { waiting: waiting().length, voids: voids.length, cut: cutSaved.size, healed: healMeshes.size, faint: dimEdit.children.length, hiding: cutEdit.children.length }; }, get groundY() { return groundY; }, get poly() { return poly; }, writeSplat: (...a) => writeSplat(...a), get vcb() { return vcb; }, get level() { return level; }, get work() { return work; }, get wizStep() { return wiz.step; }, healNotes, paint, sampler: () => screenSampler(),
+window.MassSplat = { THREE, get camera() { return camera; }, persp, ortho, setParallel, controls, scene, spark, speed, lod, perf: perfText, fullOnScreen, pickAt: (x, y) => { setRay({ clientX: x, clientY: y }); return pickSplat(); }, fitSurface, findUp, scanBytes, elev, evOpen, evClose, evExport, evPanels, evSizes, importModel, get models() { return models; }, modelGroup, shTurnMatrix, shTurned, SH_LEVELS, get splat() { return splat; }, get masses() { return masses; }, get voids() { return voids; }, healMeshes, processRemove, job, get removal() { return { waiting: waiting().length, voids: voids.length, cut: cutSaved.size, healed: healMeshes.size, faint: dimEdit.children.length, hiding: cutEdit.children.length }; }, get groundY() { return groundY; }, get poly() { return poly; }, writeSplat: (...a) => writeSplat(...a), get vcb() { return vcb; }, get level() { return level; }, get work() { return work; }, get wizStep() { return wiz.step; }, healNotes, paint, sampler: () => screenSampler(),
   addMass(m) { pushHistory(); const n = { roof: "flat", pitch: 40, ridge: "w", kind: "mass", ...m, id: nextId++ }; masses.push(n); rebuild(); return n.id; },
   setMat(id, mat) { const m = byId(id); if (m) { m.mat = mat; rebuild(); updatePrompt(); } }, MATS };
 wizGo(0);

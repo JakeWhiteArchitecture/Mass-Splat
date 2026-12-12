@@ -67,6 +67,19 @@ Built by Jake White Architecture.
   to switch them off; hidden ones are listed by name (click a name to bring it back) and **Show all meshes**
   brings back the lot. The project file remembers where each model stood and what was hidden, and puts it back
   when you import that file again.
+- **Elevations** (top bar): splits the screen into four parallel views of the same spot - **north, east, south and
+  west** - to crop and export to scale.
+  - **Turn left / Turn right** (or the arrow keys) twist all four together, by the step you choose. **Align to a
+    wall…** shows a plan: click two points along a wall and the views turn the least they need to face it square on.
+  - **Move centre**: while on, dragging in any view moves the spot all four look at. The wheel zooms all four.
+  - Each view has its own cut: **Forward** steps it into the scene, past whatever stands in front, **Back** steps
+    it out again (or type the distance). **Depth shown** limits how far beyond the cut is drawn, which drops the
+    distant background.
+  - The dashed frame is the crop. Its top and bottom are shared, so all four come out the same height; left and
+    right are set per view.
+  - **Export…** asks for a drawing scale and a resolution (or a height in pixels, which sets the resolution), shows
+    the pixel size of each picture, and saves four PNGs (or one ZIP) at full detail, on white, see-through, or the
+    3D view's background. The resolution is written into the files, so they place at true scale.
 - **Perspective / Parallel** (top bar, or `P`): switches between an ordinary perspective view and a parallel one
   (no perspective - things do not get smaller with distance), from the same viewpoint, and back again.
 - **Export .glb:** exports the massing for use in other 3D software.
@@ -123,6 +136,15 @@ It can also be hosted on GitHub Pages as it is: turn on Pages for the `main` bra
 - Bulge and flatten scan every splat on each click: about 0.3 s on a 0.8 million splat scan, slower on much bigger ones.
 - The lighter drawing for big scans speeds up orbiting, panning, zooming and dragging. It does not speed up opening a scan or the tools above. The thinned-out copy is built in the background (a few seconds per million splats) when a scan is opened, and again after each edit to the scan. Until it is ready the whole scan is drawn.
 - On screen, the edges of the massing are not smoothed (anti-aliased), because that slows the scan down a good deal. Settings has "Smooth edges on screen (slower)" to turn it on; it takes effect the next time the page is opened. Saved pictures are smoothed either way.
+- The four elevations are still pictures, redrawn one after another whenever something changes: a big scan takes a
+  moment to catch up. An exported picture can be at most 8,192 pixels a side (less on some graphics cards), so a
+  long elevation at a large scale needs a lower resolution.
+- A saved splat is always `.spz`. View-dependent colour is turned with the scan, but the format stores it coarsely,
+  so shading can differ very slightly from the original.
+- Imported models: `.obj` and `.fbx` only. A browser can only read the files you hand it, so textures have to be
+  picked together with the model; `.tif` and `.psd` textures are not read. FBX files do not say which way is up
+  reliably: tick "Z is up in the file" if a model comes in on its side. The model files are not stored in the
+  project, only where they stood.
 - Path-traced still renders and splat-matched lighting are not built yet.
 
 ---
@@ -165,6 +187,7 @@ Scans (`*.spz`, `*.ply`, `*.splat`, `*.ksplat`) are ignored by git, since they a
 | [Spark](https://github.com/sparkjsdev/spark) splat renderer | World Labs Technologies | MIT |
 | [three.js](https://github.com/mrdoob/three.js) | three.js authors | MIT |
 | [spark-shadow](https://github.com/hh-hang/spark-shadow) | hh-hang | MIT |
+| OBJ, MTL, FBX and TGA loaders, and [fflate](https://github.com/101arrowz/fflate) (reads FBX, writes the ZIP), all shipped with three.js | three.js authors; Arjun Barrett (fflate) | MIT |
 | PBR textures: Rust008, Metal009, Metal032, WoodSiding007, RoofingTiles012A, RoofingTiles013A, Rock004 | [ambientCG](https://ambientcg.com) (served from a GitHub mirror) | CC0 |
 | Test scan: `hornedlizard.spz` (used for testing, not kept in this repo) | [Niantic Labs, spz repo](https://github.com/nianticlabs/spz) | MIT |
 

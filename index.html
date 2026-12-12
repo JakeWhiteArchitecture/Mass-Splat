@@ -58,6 +58,7 @@
   <button class="tb" id="bGlb" title="Export the massing as .glb"><svg><use href="#i-cube"/></svg>Export .glb</button>
   <button class="tb" id="bModel" title="Import an OBJ or FBX model (pick it together with its .mtl and pictures), place it, and hide parts of it"><svg><use href="#i-cube"/></svg>Model</button>
   <button class="tb" id="bView" title="Switch between a perspective view and a parallel one (no perspective), from the same viewpoint (P)"><svg><use href="#i-cube"/></svg><span id="bViewText">Perspective</span></button>
+  <button class="tb" id="bElev" title="Four elevations: north, east, south and west views side by side, without perspective, to crop and export to scale"><svg><use href="#i-cube"/></svg>Elevations</button>
   <button class="tb" id="bCredits" title="Credits and licences">Credits</button>
   <input id="file" type="file" class="hidden" accept=".ply,.spz,.splat,.ksplat,.zip,.sog,.rad">
   <input id="projFile" type="file" accept=".json" class="hidden">
@@ -121,6 +122,38 @@
   <div class="f" title="Fill the hole with the ground or wall that runs through it, copied from round about"><span>Heal surfaces</span><input type="checkbox" id="rmHeal" checked></div>
   <div class="f" title="Look for the shadow the removed thing cast on the ground and lighten it"><span>Remove its shadow</span><input type="checkbox" id="rmShadow"></div>
   <div class="row"><button class="btn pri" id="rmGo" title="Remove everything inside the boxes and heal the hole, once, as a single shape. Undo brings it back.">Process</button><button class="btn" id="rmCancel">Cancel</button></div>
+</div>
+
+<!-- four elevations -->
+<div id="elev" class="hidden">
+  <div id="evGrid">
+    <div id="evPlan" class="hidden"><canvas></canvas><svg></svg><div class="evLabel" id="evPlanTip">Plan</div></div>
+  </div>
+  <div id="evBar">
+    <button class="btn" id="evL" title="Turn all four views to the left: anticlockwise seen from above (left arrow key)">⟲ Turn left</button>
+    <button class="btn" id="evR" title="Turn all four views to the right: clockwise seen from above (right arrow key)">Turn right ⟳</button>
+    <select id="evStep" title="How far each press turns"><option value="0.5">½°</option><option value="1">1°</option><option value="5" selected>5°</option><option value="15">15°</option><option value="90">90°</option></select>
+    <span id="evTwist" title="How far the four views are turned from true north, east, south and west">0°</span>
+    <button class="btn" id="evAlign" title="Shows a plan: click two points along a wall and the views turn to face it square on">Align to a wall…</button>
+    <span class="sep"></span>
+    <button class="btn" id="evMove" title="While on, dragging in any view moves the spot all four look at (and turn about)">Move centre</button>
+    <label title="How deep beyond each cut is drawn, in metres. Empty: everything. A few metres drops the distant background.">Depth shown <input id="evFar" type="number" min="0" step="1" placeholder="all"> m</label>
+    <label title="Show the massing and imported models in the elevations"><input type="checkbox" id="evMass" checked> Massing and models</label>
+    <span id="evHint">Wheel: zoom · drag the dashed edges to crop (top and bottom are shared)</span>
+    <button class="btn pri" id="evExportBtn" title="Choose a drawing scale and resolution, and save the four crops">Export…</button>
+    <button class="btn" id="evDone" title="Back to the model (Esc)">Done</button>
+  </div>
+</div>
+<div id="evExport" class="card hidden">
+  <h3>Export the four elevations</h3>
+  <div class="f" title="The drawing scale the pictures are for"><span>Scale 1 :</span><input id="evScale" type="number" min="1" step="1" value="100"></div>
+  <div class="f" title="Pixels per inch at that scale"><span>Resolution (dpi)</span><input id="evDpi" type="number" min="1" step="1" value="150"></div>
+  <div class="f" title="The height of all four pictures. Setting it changes the resolution to suit."><span>Height (px)</span><input id="evHpx" type="number" min="1" step="1"></div>
+  <div id="evList"></div>
+  <div class="f"><span>Background</span><select id="evBg"><option value="white">White</option><option value="clear">See-through</option><option value="scene">As the 3D view</option></select></div>
+  <div class="f"><span>Save as</span><select id="evAs"><option value="png">Four PNG files</option><option value="zip">One ZIP file</option></select></div>
+  <div id="evWarn"></div>
+  <div class="row"><button class="btn pri" id="evGo">Export</button><button class="btn" id="evCancel">Cancel</button></div>
 </div>
 
 <!-- imported model -->
@@ -215,7 +248,7 @@
     <a href="https://github.com/zuujis-cc0" target="_blank" style="color:var(--acc)">zuujis-cc0</a> GitHub mirror. If they help you, consider supporting ambientCG.</p>
   <div id="creditList" style="font-size:12px;line-height:1.6"></div>
   <p style="color:var(--dim);margin:10px 0 0;font-size:12px">Built with <a href="https://threejs.org" target="_blank" style="color:var(--acc)">three.js</a> (MIT, © three.js authors) and
-    <a href="https://sparkjs.dev" target="_blank" style="color:var(--acc)">Spark</a> (MIT, © World Labs Technologies). Shadows: <a href="https://github.com/hh-hang/spark-shadow" target="_blank" style="color:var(--acc)">spark-shadow</a> (MIT, hh-hang). Scans you load stay yours: credit their authors when you share images.</p>
+    <a href="https://sparkjs.dev" target="_blank" style="color:var(--acc)">Spark</a> (MIT, © World Labs Technologies). Shadows: <a href="https://github.com/hh-hang/spark-shadow" target="_blank" style="color:var(--acc)">spark-shadow</a> (MIT, hh-hang). Model import and ZIP export use the loaders and fflate (MIT, Arjun Barrett) that ship with three.js. Scans you load stay yours: credit their authors when you share images.</p>
   <div class="row"><button class="btn" id="bCreditsClose">Close</button></div>
 </div>
 <div id="hud"></div>
