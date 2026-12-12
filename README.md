@@ -76,13 +76,21 @@ Built by Jake White Architecture.
     to reach the far side of the scan, which leaves out the haze and far-off background beyond. If the 3D view was
     zoomed in on one part of the scan, it is that part they stand round. It is a best guess - a hedge or a garden
     wall can be taken for a building - and everything it sets can be changed, most easily in the plan.
+  - **In a street** (or a lane or yard, scanned by walking through it) they start down the middle of it instead.
+    MassSplat knows a street by two lines of wall facing each other with paving between them and nothing scanned
+    behind. The views are turned to run with the street; two of them stand on its centre line and look at a
+    frontage each, for its whole length, and are drawn to three metres behind the face of the wall and no further
+    (behind that there is only haze). The other two are sections across the street, a quarter of the way in from
+    each end. Standing outside such a scan would only show the backs of buildings nobody captured.
   - **The plan** is a small box floating over the four views, showing the scan from above with each elevation's
     cut line in its colour, numbered, with an arrow for the way it looks. To begin with elev1 looks from the top
     of the plan, elev2 from the right, elev3 from the bottom and elev4 from the left. In the plan you can drag a
     line to move that elevation forwards, backwards or sideways, drag the dot at either end to set the left or
     right edge of its crop, and drag the cross to move the spot all four look at. The wheel zooms the plan,
     dragging empty space slides it, and a double-click fits everything again. Drag the box by its title; the
-    buttons in the title make it large or fold it away.
+    buttons in the title make it large or fold it away. **Cut** in the title cuts the plan at head height, as a
+    floor plan is, instead of looking down from above the roofs: it is switched on for you in a street, where
+    the roofs were never scanned and the view from above is only haze.
   - **Turn left / Turn right** (or the arrow keys) twist all four together, by the step you choose. **Align to a
     wall…** opens the plan large: click two points along a wall and the views turn the least they need to face it
     square on.

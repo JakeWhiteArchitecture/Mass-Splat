@@ -105,6 +105,7 @@ let models = [], curModel = null, pendingModels = [], modelSeq = 0;
 const elev = { on: false, set: false, c: new THREE.Vector3(), mpp: 0.02, twist: 0, cut: [10, 10, 10, 10], far: 0, top: 3, bot: -3, l: [-5, -5, -5, -5], r: [5, 5, 5, 5],
   mass: true, bg: "white", scale: 100, dpi: 150, as: "png", move: false, gen: 0, hover: 0,
   sx: [1, 1, 1, 1], sy: [1, 1, 1, 1],                        // pieces each elevation's crop is split into, across and down
+  planCut: 0,                                                // the plan is cut this far above the bottom of the crop (0: seen from above)
   map: { open: true, big: false, x: null, y: null, c: new THREE.Vector3(), mpp: 0, shot: null, align: null } };   // the little plan
 
 const removeGroup = new THREE.Group(); scene.add(removeGroup);
@@ -2559,10 +2560,11 @@ const evPanels = [], evDirty = new Set();
 let evBusy = false, evKeep = null;
 const evN = (i) => EV[i].n.clone().applyAxisAngle(UP, THREE.MathUtils.degToRad(elev.twist));
 const evRight = (i) => new THREE.Vector3().crossVectors(UP, evN(i));   // screen-right in view i
-const evState = () => (elev.set ? { c: elev.c.toArray(), mpp: elev.mpp, twist: elev.twist, cut: elev.cut, far: elev.far, top: elev.top, bot: elev.bot, l: elev.l, r: elev.r, sx: elev.sx, sy: elev.sy, mass: elev.mass, bg: elev.bg, scale: elev.scale, dpi: elev.dpi } : undefined);
+const evState = () => (elev.set ? { c: elev.c.toArray(), mpp: elev.mpp, twist: elev.twist, cut: elev.cut, far: elev.far, top: elev.top, bot: elev.bot, l: elev.l, r: elev.r, sx: elev.sx, sy: elev.sy, planCut: elev.planCut, mass: elev.mass, bg: elev.bg, scale: elev.scale, dpi: elev.dpi } : undefined);
 function evApply(d) {
   if (!d) return;
   elev.c.fromArray(d.c); for (const k of ["mpp", "twist", "far", "top", "bot", "mass", "bg", "scale", "dpi"]) if (d[k] != null) elev[k] = d[k];
+  elev.planCut = d.planCut ?? 0;
   elev.cut = [...d.cut]; elev.l = [...d.l]; elev.r = [...d.r]; elev.sx = [...(d.sx ?? [1, 1, 1, 1])]; elev.sy = [...(d.sy ?? [1, 1, 1, 1])]; elev.set = true;
   if (elev.on) evTouch();
 }
@@ -2801,6 +2803,50 @@ function evWallBox(within) {
   const kept = groups.filter((g) => g.length >= Math.max(4, 0.35 * groups[0].length)).flat();
   return { x0: Math.min(...kept.map((q) => q[0])) * cell, x1: (Math.max(...kept.map((q) => q[0])) + 1) * cell, z0: Math.min(...kept.map((q) => q[1])) * cell, z1: (Math.max(...kept.map((q) => q[1])) + 1) * cell, squares: kept.length, groups: groups.slice(0, 8).map((g) => g.length) };
 }
+// A street, lane or yard scanned from inside it: two frontages facing each other across open paving, with nothing
+// scanned behind them. Elevations standing outside such a scan would look at the backs of buildings that were never
+// captured. Found from the same upright flat splats as the walls are: the direction most of them line up in, and the
+// two lines along it that they are thickest on. It is a street if those two lines hold a good part of all the walls,
+// there is paving between them and next to none behind, and hardly any wall in between. Returns which way it runs
+// (deg, as elev.twist turns), the middle of it, half its width and length, and the height of its paving; else null.
+function evStreet() {
+  const sb = evScanBox(); if (!sb) return null;
+  const { pts, up } = sb, D = Math.PI / 180;
+  // the paving: the height more of the scan sits at than any other (in bands of 20 cm)
+  const bands = new Map(); for (let k = 1; k < pts.length; k += 3) { const b = Math.round(pts[k] * 5); bands.set(b, (bands.get(b) ?? 0) + 1); }
+  let floor = 0, most = 0; for (const [b, c] of bands) if (c > most) { most = c; floor = b / 5; }
+  const wx = [], wz = [], gx = [], gz = [];                  // walls between knee height and the first floor; paving
+  for (let k = 0, j = 0; k < pts.length; k += 3, j++) {
+    const y = pts[k + 1] - floor;
+    if (up[j] === up[j] && y > 1 && y < 5) { wx.push(pts[k]); wz.push(pts[k + 2]); } else if (Math.abs(y) < 0.25) { gx.push(pts[k]); gz.push(pts[k + 2]); }
+  }
+  if (wx.length < 400 || gx.length < 400) return null;
+  // which way the walls run: the turn at which, counted in 25 cm strips, they pile up in the fewest strips
+  const bin = 0.25, tally = (xs, zs, c, s, step = 1) => { const h = new Map(); for (let j = 0; j < xs.length; j += step) { const b = Math.round((xs[j] * c - zs[j] * s) / bin); h.set(b, (h.get(b) ?? 0) + 1); } return h; };
+  const score = (deg, step) => { let t = 0; for (const v of tally(wx, wz, Math.cos(deg * D), Math.sin(deg * D), step).values()) t += v * v; return t; };
+  let deg = 0, best = -1; const thin = Math.max(1, Math.floor(wx.length / 8000));
+  for (let d = 0; d < 180; d++) { const t = score(d, thin); if (t > best) { best = t; deg = d; } }
+  best = -1; for (let i = 0, d0 = deg - 1; i <= 20; i++) { const d = d0 + i * 0.1, t = score(d, 1); if (t > best) { best = t; deg = d; } }
+  const c = Math.cos(deg * D), s = Math.sin(deg * D), hw = tally(wx, wz, c, s), hg = tally(gx, gz, c, s);
+  // the two lines the walls are thickest along (each 75 cm wide), between 1.5 and 40 m apart
+  const at = (h, b) => (h.get(b - 1) ?? 0) + (h.get(b) ?? 0) + (h.get(b + 1) ?? 0);
+  let b1 = 0, p1 = 0, b2 = null, p2 = 0;
+  for (const b of hw.keys()) { const t = at(hw, b); if (t > p1) { p1 = t; b1 = b; } }
+  for (const b of hw.keys()) { const gap = Math.abs(b - b1) * bin, t = at(hw, b); if (gap >= 1.5 && gap <= 40 && t > p2) { p2 = t; b2 = b; } }
+  if (b2 == null || p2 < 0.3 * p1 || p1 + p2 < 0.4 * wx.length) return null;
+  const ba = Math.min(b1, b2), bb = Math.max(b1, b2), wide = bb - ba; let wallsIn = 0, gIn = 0, gOut = 0;
+  for (const [b, v] of hw) if (b > ba + 2 && b < bb - 2) wallsIn += v;
+  for (const [b, v] of hg) { if (b >= ba && b <= bb) gIn += v; else if (b >= ba - wide && b <= bb + wide) gOut += v; }
+  if (wallsIn > 0.2 * (p1 + p2) || gIn < 400 || gIn < 2 * gOut) return null;
+  // how far it runs: where the two frontages are, bar their last stragglers
+  const vs = []; for (let j = 0; j < wx.length; j++) { const b = Math.round((wx[j] * c - wz[j] * s) / bin); if (Math.abs(b - ba) <= 1 || Math.abs(b - bb) <= 1) vs.push(wx[j] * s + wz[j] * c); }
+  vs.sort((a, q) => a - q); const v0 = evPc(vs, 0.01), v1 = evPc(vs, 0.99), um = (ba + bb) / 2 * bin, vm = (v0 + v1) / 2, half = wide * bin / 2, len = (v1 - v0) / 2;
+  if (len < 1.5 * half || len < 3) return null;
+  // how tall: the highest things standing along it, bar the odd stray splat
+  const ys = []; for (let k = 0; k < pts.length; k += 3) { const u = pts[k] * c - pts[k + 2] * s - um, v = pts[k] * s + pts[k + 2] * c - vm; if (Math.abs(u) < half + 1.5 && Math.abs(v) < len) ys.push(pts[k + 1]); }
+  ys.sort((a, q) => a - q);
+  return { deg, x: um * c + vm * s, z: -um * s + vm * c, half, len, floor, top: evPc(ys, 0.999) };
+}
 const evPc = (sorted, q) => sorted[Math.floor(q * (sorted.length - 1))];
 // Where the four elevations start out the first time: close in round the buildings, each standing just in front of
 // the walls and looking at them, so the building is what is drawn sharp and the trees are behind it, not in front.
@@ -2809,6 +2855,7 @@ const evPc = (sorted, q) => sorted[Math.floor(q * (sorted.length - 1))];
 // of the scan, it is that part they stand round.
 function evStartInside(half, pw, ph) {
   const sb = evScanBox(), t = controls.target; if (!sb) return false;
+  if (evStartStreet(pw, ph)) return true;
   const hv = half * 1.3, view = { x0: t.x - hv, x1: t.x + hv, z0: t.z - hv, z1: t.z + hv }, meet = (a, c) => ({ x0: Math.max(a.x0, c.x0), x1: Math.min(a.x1, c.x1), z0: Math.max(a.z0, c.z0), z1: Math.min(a.z1, c.z1) });
   const big = (q) => q && q.x1 - q.x0 > 2 && q.z1 - q.z0 > 2, grow = (q, m) => ({ x0: q.x0 - m, x1: q.x1 + m, z0: q.z0 - m, z1: q.z1 + m });
   const seen = meet(sb, view), walls = evWallBox(big(seen) ? seen : null) ?? evWallBox(null);
@@ -2839,6 +2886,28 @@ function evStartInside(half, pw, ph) {
   // haze and far-off background beyond it
   const far = [[sb.x0, sb.z0], [sb.x0, sb.z1], [sb.x1, sb.z0], [sb.x1, sb.z1]].map(([x, z]) => new THREE.Vector3(x - elev.c.x, 0, z - elev.c.z));
   elev.far = 0; for (let i = 0; i < 4; i++) { const n = evN(i); elev.far = Math.max(elev.far, Math.ceil(elev.cut[i] + Math.max(...far.map((q) => -q.dot(n))))); }
+  return true;
+}
+// In a street the elevations start down the middle of it instead: turned to run with it, the two side views standing
+// on its centre line and looking at a frontage each, drawn to three metres behind the face of the wall and no
+// further (there is nothing but haze back there). The two end views are sections across the street, a quarter of
+// the way in from each end. The plan is cut at head height, as a floor plan is, since nobody scanned the roofs.
+function evStartStreet(pw, ph) {
+  const st = evStreet(); if (!st) return false;
+  // the least turn that lines a pair of views up with it
+  let tw = ((st.deg % 90) + 90) % 90; if (tw > 45) tw -= 90;
+  const D = Math.PI / 180, U = new THREE.Vector3(Math.cos(st.deg * D), 0, -Math.sin(st.deg * D)), V = new THREE.Vector3(Math.sin(st.deg * D), 0, Math.cos(st.deg * D));
+  const lo = st.floor - 0.3, hi = Math.max(st.top + 1.5, lo + 2);
+  elev.twist = Math.round(tw * 10) / 10; elev.c.set(st.x, (lo + hi) / 2, st.z); elev.top = (hi - lo) / 2; elev.bot = -elev.top;
+  let wide = 0;
+  for (let i = 0; i < 4; i++) {
+    const across = Math.abs(evN(i).dot(U)) > 0.7;             // looks across the street, at a frontage
+    elev.cut[i] = across ? 0 : Math.round(st.len / 2 * 10) / 10;
+    const w = across ? st.len : st.half + 3; elev.l[i] = -w; elev.r[i] = w; wide = Math.max(wide, 2 * w);
+  }
+  elev.far = Math.ceil(st.half + 3); elev.planCut = 2.8;
+  elev.mpp = Math.max(wide / (pw * 0.86), (elev.top - elev.bot) / (ph * 0.6));
+  elev.start = { street: st };
   return true;
 }
 // The two ends of elevation i's cut line (its crop's left and right), and the middle of the cut, on the ground.
@@ -2872,7 +2941,8 @@ function evMapDirty() {
 async function evMapPaint(off) {
   const m = elev.map, S = evMapSize(), W = Math.round(S * fullPR), c = m.c.clone(), mpp = m.mpp;
   // from just above the top of the crop (plus a storey or two), so far-off sky splats overhead do not blot it out
-  evCam.position.set(c.x, elev.c.y + Math.max(elev.top, 0) + 8, c.z); evCam.up.set(0, 0, -1); evCam.lookAt(c.x, evCam.position.y - 1, c.z);
+  // (or, cut: from that far above the bottom of the crop, as a floor plan is, where the view from above is only haze)
+  evCam.position.set(c.x, elev.planCut > 0 ? elev.c.y + elev.bot + elev.planCut : elev.c.y + Math.max(elev.top, 0) + 8, c.z); evCam.up.set(0, 0, -1); evCam.lookAt(c.x, evCam.position.y - 1, c.z);
   Object.assign(evCam, { left: -S / 2 * mpp, right: S / 2 * mpp, bottom: -S / 2 * mpp, top: S / 2 * mpp, near: 0.001, far: 3000, zoom: 1 }); evCam.updateProjectionMatrix(); evCam.updateMatrixWorld(true);
   if (!(await evShoot(W, W, off))) return false;
   if (evMapCv.width !== W) evMapCv.width = evMapCv.height = W;
@@ -2920,6 +2990,7 @@ function evMapShow(open, big) {
   evMapBody.style.width = evMapBody.style.height = S + "px";
   $("evMapFold").textContent = open ? "▾" : "▸"; $("evMapFold").title = open ? "Fold the plan away" : "Show the plan";
   $("evMapBig").textContent = big ? "⤡" : "⤢"; $("evMapBig").title = big ? "Small plan" : "Large plan";
+  evMapCutBtn();
   if (S !== S0 && m.mpp) m.mpp *= S0 / S;                    // the same ground on show, larger or smaller
   evMapKeepIn();
   if (!open || !elev.on) return;
@@ -2927,6 +2998,11 @@ function evMapShow(open, big) {
 }
 evMapBox.addEventListener("pointerenter", () => (elev.hover = "map"));
 $("evMapFold").onclick = () => evMapShow(!elev.map.open, elev.map.big);
+function evMapCutBtn() {
+  const on = elev.planCut > 0; $("evMapCut").classList.toggle("on", on);
+  $("evMapCut").title = on ? "The plan is cut at head height, as a floor plan is. Click to look down from above the roofs instead." : "Cut the plan at head height, as a floor plan is: for streets, yards and rooms, where the view from above shows only haze";
+}
+$("evMapCut").onclick = () => { elev.planCut = elev.planCut > 0 ? 0 : 2.8; evMapCutBtn(); evMapDirty(); };
 $("evMapBig").onclick = () => evMapShow(true, !elev.map.big);
 $("evMapHead").addEventListener("pointerdown", (e) => {     // drag the box by its title
   if (e.target.closest("button")) return; const hd = $("evMapHead"), m = elev.map, at = [e.clientX - m.x, e.clientY - m.y]; hd.setPointerCapture(e.pointerId);
@@ -3434,7 +3510,7 @@ $("wDone").onclick = wizClose;
 $("bWiz").onclick = () => (wiz.open && !$("wiz").classList.contains("hidden") ? wizClose() : wizGo(splat ? 1 : 0));
 
 // handle for scripting and tests in the browser console
-window.MassSplat = { THREE, get camera() { return camera; }, persp, ortho, setParallel, controls, scene, spark, speed, lod, perf: perfText, fullOnScreen, pickAt: (x, y) => { setRay({ clientX: x, clientY: y }); return pickSplat(); }, fitSurface, findUp, scanBytes, elev, evOpen, evClose, evExport, evPanels, evSizes, evMapFit, evLine, evScanBox, evWallBox, importModel, get models() { return models; }, modelGroup, shTurnMatrix, shTurned, SH_LEVELS, get splat() { return splat; }, get masses() { return masses; }, get voids() { return voids; }, healMeshes, processRemove, job, get removal() { return { waiting: waiting().length, voids: voids.length, cut: cutSaved.size, healed: healMeshes.size, faint: dimEdit.children.length, hiding: cutEdit.children.length }; }, get groundY() { return groundY; }, get poly() { return poly; }, writeSplat: (...a) => writeSplat(...a), get vcb() { return vcb; }, get level() { return level; }, get work() { return work; }, get wizStep() { return wiz.step; }, healNotes, paint, sampler: () => screenSampler(),
+window.MassSplat = { THREE, get camera() { return camera; }, persp, ortho, setParallel, controls, scene, spark, speed, lod, perf: perfText, fullOnScreen, pickAt: (x, y) => { setRay({ clientX: x, clientY: y }); return pickSplat(); }, fitSurface, findUp, scanBytes, elev, evOpen, evClose, evExport, evPanels, evSizes, evMapFit, evLine, evScanBox, evWallBox, evStreet, importModel, get models() { return models; }, modelGroup, shTurnMatrix, shTurned, SH_LEVELS, get splat() { return splat; }, get masses() { return masses; }, get voids() { return voids; }, healMeshes, processRemove, job, get removal() { return { waiting: waiting().length, voids: voids.length, cut: cutSaved.size, healed: healMeshes.size, faint: dimEdit.children.length, hiding: cutEdit.children.length }; }, get groundY() { return groundY; }, get poly() { return poly; }, writeSplat: (...a) => writeSplat(...a), get vcb() { return vcb; }, get level() { return level; }, get work() { return work; }, get wizStep() { return wiz.step; }, healNotes, paint, sampler: () => screenSampler(),
   addMass(m) { pushHistory(); const n = { roof: "flat", pitch: 40, ridge: "w", kind: "mass", ...m, id: nextId++ }; masses.push(n); rebuild(); return n.id; },
   setMat(id, mat) { const m = byId(id); if (m) { m.mat = mat; rebuild(); updatePrompt(); } }, MATS };
 wizGo(0);
