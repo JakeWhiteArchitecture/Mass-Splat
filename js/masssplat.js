@@ -2755,7 +2755,7 @@ function evMapFit() {
   const m = elev.map, S = evMapSize(), b = evScanBox(), box = b ? { ...b } : { x0: elev.c.x - 2, x1: elev.c.x + 2, z0: elev.c.z - 2, z1: elev.c.z + 2 };
   const cx = (box.x0 + box.x1) / 2, cz = (box.z0 + box.z1) / 2; let half = Math.max(box.x1 - box.x0, box.z1 - box.z0) / 2;
   for (let i = 0; i < 4; i++) for (const P of evLine(i)) half = Math.max(half, Math.abs(P.x - cx), Math.abs(P.z - cz));
-  m.c.set(cx, 0, cz); m.mpp = Math.max(half, 2) * 2.2 / S;
+  m.c.set(cx, 0, cz); m.mpp = Math.max(half, 2) * 2 / (S - 60);   // (room round the edge for the numbers)
   evMapDirty();
 }
 // After something has been moved: if it has gone off the edge of the plan, step back to show everything again.
