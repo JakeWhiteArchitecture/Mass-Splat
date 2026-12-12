@@ -109,8 +109,8 @@ body.clean #cleanTip { display:block; }
 #evGrid { flex:1; min-height:0; position:relative; display:grid; grid-template-columns:1fr 1fr; grid-template-rows:1fr 1fr; gap:3px; }
 .ev { position:relative; overflow:hidden; background:#fff; min-width:0; min-height:0; touch-action:none; }
 .ev.moving { cursor:move; }
-.ev canvas, #evPlan canvas, #evPlan svg { position:absolute; inset:0; width:100%; height:100%; }
-.ev.stale::after { content:"drawing…"; position:absolute; right:8px; top:8px; z-index:3; font-size:11px; color:#fff; background:rgba(22,24,28,.8); padding:2px 8px; border-radius:9px; }
+.ev canvas { position:absolute; inset:0; width:100%; height:100%; }
+.ev.stale::after { content:"drawing…"; position:absolute; left:50%; transform:translateX(-50%); top:8px; z-index:3; font-size:11px; color:#fff; background:rgba(22,24,28,.8); padding:2px 8px; border-radius:9px; }
 .evLabel { position:absolute; left:8px; top:8px; z-index:3; background:rgba(22,24,28,.88); color:#fff; padding:3px 9px; border-radius:5px; font-weight:600; font-size:12px; pointer-events:none; }
 .evCrop { position:absolute; box-sizing:border-box; border:1px dashed var(--acc); box-shadow:0 0 0 4000px rgba(20,22,26,.5); pointer-events:none; z-index:1; }
 .evCrop i { position:absolute; pointer-events:auto; touch-action:none; }
@@ -119,10 +119,29 @@ body.clean #cleanTip { display:block; }
 .evDim { position:absolute; right:4px; top:4px; font-size:11px; color:#fff; background:rgba(22,24,28,.8); padding:1px 6px; border-radius:4px; white-space:nowrap; }
 .evCut { position:absolute; left:50%; bottom:8px; transform:translateX(-50%); z-index:3; display:flex; gap:5px; align-items:center; background:rgba(22,24,28,.92); padding:4px 6px; border-radius:7px; font-size:12px; white-space:nowrap; }
 .evCut input { width:64px; } .evCut .btn { padding:3px 8px; }
-#evPlan { position:absolute; inset:0; z-index:4; background:#fff; cursor:crosshair; }
-#evPlan svg line.c { stroke:#e0453a; stroke-width:2; } #evPlan svg line.cut { stroke:#1f6feb; stroke-width:2; }
-#evPlan svg line.wall { stroke:#f08a24; stroke-width:2; stroke-dasharray:6 4; } #evPlan svg circle.pt { fill:#f08a24; stroke:#fff; stroke-width:1.5; }
-#evPlan svg text { fill:#1f6feb; font:700 13px system-ui; paint-order:stroke; stroke:#fff; stroke-width:3px; }
+.evTiles { position:absolute; inset:0; pointer-events:none; }
+.evTiles b { position:absolute; background:var(--acc); opacity:.9; } .evTiles b.v { top:0; bottom:0; width:1px; } .evTiles b.h { left:0; right:0; height:1px; }
+.evSplit { position:absolute; right:8px; top:8px; z-index:3; display:flex; gap:4px; align-items:center; background:rgba(22,24,28,.92); padding:3px 5px; border-radius:7px; font-size:12px; white-space:nowrap; }
+.evSplit .btn { padding:2px 7px; } .evSplit input { width:46px; padding:1px 3px; }
+.evSplit .btn.on { border-color:var(--acc); background:rgba(240,138,36,.25); color:#fff; }
+/* the little plan */
+#evMap { position:absolute; z-index:5; background:var(--bar); border:1px solid var(--line); border-radius:8px; box-shadow:0 8px 28px rgba(0,0,0,.55); overflow:hidden; }
+#evMapHead { display:flex; align-items:center; gap:2px; padding:3px 4px 3px 9px; cursor:move; user-select:none; touch-action:none; font-size:11px; letter-spacing:.06em; text-transform:uppercase; color:var(--dim); font-weight:600; }
+#evMapHead span { flex:1; } #evMap:not(.open) #evMapHead span { min-width:54px; }
+#evMapHead button { background:none; border:0; color:var(--text); padding:1px 7px; border-radius:4px; font-size:14px; line-height:1.2; } #evMapHead button:hover { background:var(--bar2); }
+#evMapBody { position:relative; background:#fff; touch-action:none; } #evMap:not(.open) #evMapBody, #evMap:not(.open) #evMapBig { display:none; }
+#evMapBody canvas, #evMapBody svg { position:absolute; inset:0; width:100%; height:100%; }
+#evMap.stale #evMapHead span::after { content:" · drawing…"; text-transform:none; letter-spacing:0; font-weight:400; }
+#evMapSvg { cursor:grab; } #evMapSvg.align { cursor:crosshair; }
+#evMapSvg .cut { stroke:var(--c); stroke-width:2.5; fill:none; stroke-linecap:round; } #evMapSvg .arrow { fill:var(--c); stroke-width:1.5; }
+#evMapSvg .tick { stroke:var(--c); stroke-width:1.5; }
+#evMapSvg .hit { stroke:transparent; stroke-width:14; fill:transparent; cursor:move; }
+#evMapSvg .end { fill:#fff; stroke:var(--c); stroke-width:2.5; cursor:pointer; }
+#evMapSvg text { fill:var(--c); font:700 13px system-ui; paint-order:stroke; stroke:#fff; stroke-width:3px; pointer-events:none; }
+#evMapSvg .c { stroke:#e0453a; stroke-width:2; fill:none; }
+#evMapSvg .wall { stroke:#f08a24; stroke-width:2; stroke-dasharray:6 4; } #evMapSvg .pt { fill:#f08a24; stroke:#fff; stroke-width:1.5; }
+#evMapSvg.align .hit, #evMapSvg.align .end { pointer-events:none; }
+#evMapTip { position:absolute; left:6px; top:6px; background:rgba(22,24,28,.88); color:#fff; padding:3px 9px; border-radius:5px; font-size:12px; font-weight:600; pointer-events:none; } #evMapTip:empty { display:none; }
 #evBar { flex:none; display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:7px 10px; background:var(--bar); border-top:1px solid var(--line); }
 #evBar label { display:flex; align-items:center; gap:5px; color:var(--dim); white-space:nowrap; } #evBar input[type=number] { width:60px; }
 #evTwist { min-width:44px; text-align:center; font-variant-numeric:tabular-nums; }

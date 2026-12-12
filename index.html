@@ -58,7 +58,7 @@
   <button class="tb" id="bGlb" title="Export the massing as .glb"><svg><use href="#i-cube"/></svg>Export .glb</button>
   <button class="tb" id="bModel" title="Import an OBJ or FBX model (pick it together with its .mtl and pictures), place it, and hide parts of it"><svg><use href="#i-cube"/></svg>Model</button>
   <button class="tb" id="bView" title="Switch between a perspective view and a parallel one (no perspective), from the same viewpoint (P)"><svg><use href="#i-cube"/></svg><span id="bViewText">Perspective</span></button>
-  <button class="tb" id="bElev" title="Four elevations: north, east, south and west views side by side, without perspective, to crop and export to scale"><svg><use href="#i-cube"/></svg>Elevations</button>
+  <button class="tb" id="bElev" title="Four elevations (elev1 to elev4): views from the four sides, side by side and without perspective, to crop, split and export to scale"><svg><use href="#i-cube"/></svg>Elevations</button>
   <button class="tb" id="bCredits" title="Credits and licences">Credits</button>
   <input id="file" type="file" class="hidden" accept=".ply,.spz,.splat,.ksplat,.zip,.sog,.rad">
   <input id="projFile" type="file" accept=".json" class="hidden">
@@ -127,19 +127,22 @@
 <!-- four elevations -->
 <div id="elev" class="hidden">
   <div id="evGrid">
-    <div id="evPlan" class="hidden"><canvas></canvas><svg></svg><div class="evLabel" id="evPlanTip">Plan</div></div>
+    <div id="evMap" class="open">
+      <div id="evMapHead" title="Drag to move the plan"><span>Plan</span><button id="evMapBig" title="Large plan">⤢</button><button id="evMapFold" title="Fold the plan away">▾</button></div>
+      <div id="evMapBody" title="Drag a line to move that elevation, a dot to set its crop, the cross to move the centre · wheel zooms · drag the background to slide the plan · double-click fits the scan"><canvas></canvas><svg id="evMapSvg"></svg><div id="evMapTip"></div></div>
+    </div>
   </div>
   <div id="evBar">
     <button class="btn" id="evL" title="Turn all four views to the left: anticlockwise seen from above (left arrow key)">⟲ Turn left</button>
     <button class="btn" id="evR" title="Turn all four views to the right: clockwise seen from above (right arrow key)">Turn right ⟳</button>
     <select id="evStep" title="How far each press turns"><option value="0.5">½°</option><option value="1">1°</option><option value="5" selected>5°</option><option value="15">15°</option><option value="90">90°</option></select>
-    <span id="evTwist" title="How far the four views are turned from true north, east, south and west">0°</span>
-    <button class="btn" id="evAlign" title="Shows a plan: click two points along a wall and the views turn to face it square on">Align to a wall…</button>
+    <span id="evTwist" title="How far the four views are turned. At 0°, elev1 looks from the north, elev2 from the east, elev3 from the south and elev4 from the west.">0°</span>
+    <button class="btn" id="evAlign" title="Opens the plan large: click two points along a wall in it and the views turn to face it square on">Align to a wall…</button>
     <span class="sep"></span>
     <button class="btn" id="evMove" title="While on, dragging in any view moves the spot all four look at (and turn about)">Move centre</button>
     <label title="How deep beyond each cut is drawn, in metres. Empty: everything. A few metres drops the distant background.">Depth shown <input id="evFar" type="number" min="0" step="1" placeholder="all"> m</label>
     <label title="Show the massing and imported models in the elevations"><input type="checkbox" id="evMass" checked> Massing and models</label>
-    <span id="evHint">Wheel: zoom · drag the dashed edges to crop (top and bottom are shared)</span>
+    <span id="evHint">Wheel: zoom · drag the dashed edges to crop (top and bottom are shared) · drag the lines in the plan to move an elevation</span>
     <button class="btn pri" id="evExportBtn" title="Choose a drawing scale and resolution, and save the four crops">Export…</button>
     <button class="btn" id="evDone" title="Back to the model (Esc)">Done</button>
   </div>

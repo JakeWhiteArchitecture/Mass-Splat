@@ -67,19 +67,34 @@ Built by Jake White Architecture.
   to switch them off; hidden ones are listed by name (click a name to bring it back) and **Show all meshes**
   brings back the lot. The project file remembers where each model stood and what was hidden, and puts it back
   when you import that file again.
-- **Elevations** (top bar): splits the screen into four parallel views of the same spot - **north, east, south and
-  west** - to crop and export to scale.
+- **Elevations** (top bar): splits the screen into four parallel views of the same spot, one from each side -
+  **elev1, elev2, elev3 and elev4** - to crop and export to scale. Each has its own colour.
+  - **The plan** is a small box floating over the four views, showing the scan from above with each elevation's
+    cut line in its colour, numbered, with an arrow for the way it looks. To begin with elev1 looks from the top
+    of the plan, elev2 from the right, elev3 from the bottom and elev4 from the left. In the plan you can drag a
+    line to move that elevation forwards, backwards or sideways, drag the dot at either end to set the left or
+    right edge of its crop, and drag the cross to move the spot all four look at. The wheel zooms the plan,
+    dragging empty space slides it, and a double-click fits everything again. Drag the box by its title; the
+    buttons in the title make it large or fold it away.
   - **Turn left / Turn right** (or the arrow keys) twist all four together, by the step you choose. **Align to a
-    wall…** shows a plan: click two points along a wall and the views turn the least they need to face it square on.
+    wall…** opens the plan large: click two points along a wall and the views turn the least they need to face it
+    square on.
   - **Move centre**: while on, dragging in any view moves the spot all four look at. The wheel zooms all four.
   - Each view has its own cut: **Forward** steps it into the scene, past whatever stands in front, **Back** steps
     it out again (or type the distance). **Depth shown** limits how far beyond the cut is drawn, which drops the
     distant background.
   - The dashed frame is the crop. Its top and bottom are shared, so all four come out the same height; left and
     right are set per view.
+  - **Split X / Split Y** (top right of each view) cut that elevation's crop into equal pieces, side by side
+    and/or one above another; the number beside each button is how many (2 to 60). Each piece is saved as its own
+    picture, so a long street can be exported as, say, ten large pictures instead of one that is too big to draw.
+    The pieces are all exactly the same size and join edge to edge with nothing lost or repeated: set side by side
+    they are the same picture as the unsplit one.
   - **Export…** asks for a drawing scale and a resolution (or a height in pixels, which sets the resolution), shows
-    the pixel size of each picture, and saves four PNGs (or one ZIP) at full detail, on white, see-through, or the
-    3D view's background. The resolution is written into the files, so they place at true scale.
+    the pixel size of each picture or piece, and saves the PNGs (or one ZIP of them) at full detail, on white,
+    see-through, or the 3D view's background. The resolution is written into the files, so they place at true
+    scale. Files are named like `scan-elev1-1to100.png`, and pieces `scan-elev3-x03of10-1to100.png` (counted from
+    the left, and `y1` is the top row).
 - **Perspective / Parallel** (top bar, or `P`): switches between an ordinary perspective view and a parallel one
   (no perspective - things do not get smaller with distance), from the same viewpoint, and back again.
 - **Export .glb:** exports the massing for use in other 3D software.
@@ -136,9 +151,11 @@ It can also be hosted on GitHub Pages as it is: turn on Pages for the `main` bra
 - Bulge and flatten scan every splat on each click: about 0.3 s on a 0.8 million splat scan, slower on much bigger ones.
 - The lighter drawing for big scans speeds up orbiting, panning, zooming and dragging. It does not speed up opening a scan or the tools above. The thinned-out copy is built in the background (a few seconds per million splats) when a scan is opened, and again after each edit to the scan. Until it is ready the whole scan is drawn.
 - On screen, the edges of the massing are not smoothed (anti-aliased), because that slows the scan down a good deal. Settings has "Smooth edges on screen (slower)" to turn it on; it takes effect the next time the page is opened. Saved pictures are smoothed either way.
-- The four elevations are still pictures, redrawn one after another whenever something changes: a big scan takes a
-  moment to catch up. An exported picture can be at most 8,192 pixels a side (less on some graphics cards), so a
-  long elevation at a large scale needs a lower resolution.
+- The four elevations and the plan are still pictures, redrawn one after another whenever something changes: a big
+  scan takes a moment to catch up. One exported picture can be at most 8,192 pixels a side (less on some graphics
+  cards); a longer elevation has to be split into pieces. Pieces are drawn one at a time, so a large export takes
+  a while, and a very large one is best saved as separate PNG files rather than one ZIP (the ZIP is put together
+  in memory).
 - A saved splat is always `.spz`. View-dependent colour is turned with the scan, but the format stores it coarsely,
   so shading can differ very slightly from the original.
 - Imported models: `.obj` and `.fbx` only. A browser can only read the files you hand it, so textures have to be
