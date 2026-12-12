@@ -28,7 +28,11 @@ renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 view.appendChild(renderer.domElement);
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x202329);
-const camera = new THREE.PerspectiveCamera(55, 1, 0.02, 3000);
+// Two cameras share one viewpoint: the ordinary perspective one, and a parallel one (no perspective: things do not
+// get smaller with distance). "camera" is whichever is in use - see "Perspective / parallel" below.
+const persp = new THREE.PerspectiveCamera(55, 1, 0.02, 3000);
+const ortho = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.02, 3000);
+let camera = persp;
 camera.position.set(12, 8, 14);
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
@@ -101,8 +105,43 @@ const markers = new THREE.Group(); scene.add(markers);
 
 function resize() {
   const w = view.clientWidth, h = view.clientHeight;
-  renderer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix();
+  renderer.setSize(w, h); fitCamera();
 }
+function fitCamera() {
+  const a = view.clientWidth / Math.max(1, view.clientHeight);
+  persp.aspect = a; persp.updateProjectionMatrix();
+  ortho.left = -ortho.top * a; ortho.right = ortho.top * a; ortho.bottom = -ortho.top; ortho.updateProjectionMatrix();
+}
+
+// ---------- Perspective / parallel ----------
+// The parallel camera always stands exactly where the perspective one would to show the same amount of the scene at
+// the orbit centre, so switching between the two changes nothing but the perspective. Zooming a parallel view really
+// changes its size, not its position, so each frame the size is folded back into "how far away" and the camera is
+// stepped to match; if something else moved the camera, the size follows the distance instead.
+const halfTan = () => Math.tan(persp.fov * Math.PI / 360);
+function orthoKeep() {
+  const off = ortho.position.clone().sub(controls.target), d = Math.max(1e-6, off.length());
+  if (ortho.zoom !== 1) {                                    // zoomed: the view got bigger or smaller
+    ortho.top /= ortho.zoom; ortho.zoom = 1;
+    ortho.position.copy(controls.target).addScaledVector(off, ortho.top / halfTan() / d);
+  } else if (Math.abs(d * halfTan() - ortho.top) > 1e-7 * d) ortho.top = d * halfTan();   // moved: size follows
+  else return;
+  fitCamera();
+}
+function setParallel(on) {
+  on = !!on;
+  if ((camera === ortho) !== on) {
+    const from = camera, to = on ? ortho : persp;
+    to.position.copy(from.position); to.quaternion.copy(from.quaternion); to.up.copy(from.up);
+    if (on) { ortho.zoom = 1; ortho.top = Math.max(1e-6, from.position.distanceTo(controls.target)) * halfTan(); }
+    camera = to; controls.object = to; fitCamera(); controls.update();
+    spark.sortRadial = !on;                                  // parallel: order splats by depth, not by distance
+    spark.sortedCenter.set(1e9, 1e9, 1e9);                   // (and do that again now)
+  }
+  $("bView").classList.toggle("on", on); $("bViewText").textContent = on ? "Parallel" : "Perspective";
+}
+// How far away the camera is, for things that scale with it (in parallel view: how far a perspective one would be).
+const camDist = (p) => Math.max(1e-3, camera.position.distanceTo(p));
 addEventListener("resize", resize); resize();
 renderer.setAnimationLoop(frame);   // see "Speed" below
 
@@ -524,6 +563,7 @@ function frame() {
   if (now - speed.perfAt > 1000) { speed.perfAt = now; if (!$("popSettings").classList.contains("hidden")) $("perf").textContent = perfText(); }
   if (speed.on && now - speed.lastActive > 1500 && now - speed.lastDraw < 250) { speed.restFrames = 0; return; }   // at rest: four frames a second
   speed.lastDraw = now;
+  if (camera === ortho) orthoKeep();
   placeSun(); syncShadows(); updateShadows(); renderer.render(scene, camera);
   // how many frames in a row have been drawn in full (full size, the whole scan): saving a picture waits for this
   speed.fullFrames = !moving && pr === fullPR && !splat?.enableLod && fullOnScreen() ? speed.fullFrames + 1 : 0;
@@ -2181,6 +2221,7 @@ addEventListener("keydown", (e) => {
   else if (k === "f") setMode("flatten");
   else if (e.key === "Tab") { e.preventDefault(); setDock(document.body.dataset.dock === "scan" ? "model" : "scan"); }
   else if (k === "v") setMode("select");
+  else if (k === "p" && !keys.ctrl) setParallel(camera !== ortho);
   else if (k === "delete" || k === "backspace") deleteSelected();
   else if ((k === "q" || k === "e") && byId(selected)) {
     pushHistory(); byId(selected).rot += THREE.MathUtils.degToRad(k === "q" ? 5 : -5); rebuild();
@@ -2189,7 +2230,13 @@ addEventListener("keydown", (e) => {
 addEventListener("keyup", (e) => { keys.ctrl = e.ctrlKey || e.metaKey; keys.shift = e.shiftKey; if (e.key === "Shift") lockDir = null; });
 
 // ---------- Views and prompt ----------
-$("fov").onchange = (e) => { camera.fov = +e.target.value; camera.updateProjectionMatrix(); };
+$("fov").onchange = (e) => {
+  const d = camera.position.distanceTo(controls.target), size = d * halfTan();
+  persp.fov = +e.target.value; persp.updateProjectionMatrix();
+  // (in parallel view the picture stays the same size: the stand-in distance changes instead)
+  if (camera === ortho) ortho.position.sub(controls.target).multiplyScalar(size / halfTan() / Math.max(1e-6, d)).add(controls.target);
+};
+$("bView").onclick = () => setParallel(camera !== ortho);
 function shot(name, showMass, then, tries = 0) {
   // wait for the full-detail picture (but not for ever: after a minute save what there is)
   if (tries < 600 && settling()) {
@@ -2254,7 +2301,7 @@ function applySplatState(s) {
 }
 $("bSave").onclick = () => {
   const data = { app: "MassSplat", version: 1, level, groundY, splat: splatState(), masses, voids, nextId, paint: paint.strokes,
-    camera: { position: camera.position.toArray(), target: controls.target.toArray(), fov: camera.fov } };
+    camera: { position: camera.position.toArray(), target: controls.target.toArray(), fov: persp.fov, parallel: camera === ortho } };
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 1)], { type: "application/json" }));
   a.download = (splatName.replace(/\.[^.]+$/, "") || "site") + "-masssplat.json"; a.click();
@@ -2267,7 +2314,8 @@ async function openProject(file) {
   masses = d.masses || []; voids = d.voids || []; nextId = d.nextId || masses.length + 1; groundY = d.groundY ?? d.level ?? 0; setLevel(d.level || 0);
   if (d.camera) {
     camera.position.fromArray(d.camera.position); controls.target.fromArray(d.camera.target);
-    camera.fov = d.camera.fov; $("fov").value = d.camera.fov; camera.updateProjectionMatrix();
+    persp.fov = d.camera.fov; $("fov").value = d.camera.fov; persp.updateProjectionMatrix();
+    setParallel(!!d.camera.parallel); if (camera === ortho) { ortho.zoom = 1; ortho.top = camDist(controls.target) * halfTan(); fitCamera(); }
   }
   if (d.splat) {
     if (splat && splatName === d.splat.name) applySplatState(d.splat);
@@ -2632,7 +2680,7 @@ $("wDone").onclick = wizClose;
 $("bWiz").onclick = () => (wiz.open && !$("wiz").classList.contains("hidden") ? wizClose() : wizGo(splat ? 1 : 0));
 
 // handle for scripting and tests in the browser console
-window.MassSplat = { THREE, camera, controls, scene, spark, speed, lod, perf: perfText, fullOnScreen, pickAt: (x, y) => { setRay({ clientX: x, clientY: y }); return pickSplat(); }, fitSurface, findUp, scanBytes, shTurnMatrix, shTurned, SH_LEVELS, get splat() { return splat; }, get masses() { return masses; }, get voids() { return voids; }, healMeshes, processRemove, job, get removal() { return { waiting: waiting().length, voids: voids.length, cut: cutSaved.size, healed: healMeshes.size, faint: dimEdit.children.length, hiding: cutEdit.children.length }; }, get groundY() { return groundY; }, get poly() { return poly; }, writeSplat: (...a) => writeSplat(...a), get vcb() { return vcb; }, get level() { return level; }, get work() { return work; }, get wizStep() { return wiz.step; }, healNotes, paint, sampler: () => screenSampler(),
+window.MassSplat = { THREE, get camera() { return camera; }, persp, ortho, setParallel, controls, scene, spark, speed, lod, perf: perfText, fullOnScreen, pickAt: (x, y) => { setRay({ clientX: x, clientY: y }); return pickSplat(); }, fitSurface, findUp, scanBytes, shTurnMatrix, shTurned, SH_LEVELS, get splat() { return splat; }, get masses() { return masses; }, get voids() { return voids; }, healMeshes, processRemove, job, get removal() { return { waiting: waiting().length, voids: voids.length, cut: cutSaved.size, healed: healMeshes.size, faint: dimEdit.children.length, hiding: cutEdit.children.length }; }, get groundY() { return groundY; }, get poly() { return poly; }, writeSplat: (...a) => writeSplat(...a), get vcb() { return vcb; }, get level() { return level; }, get work() { return work; }, get wizStep() { return wiz.step; }, healNotes, paint, sampler: () => screenSampler(),
   addMass(m) { pushHistory(); const n = { roof: "flat", pitch: 40, ridge: "w", kind: "mass", ...m, id: nextId++ }; masses.push(n); rebuild(); return n.id; },
   setMat(id, mat) { const m = byId(id); if (m) { m.mat = mat; rebuild(); updatePrompt(); } }, MATS };
 wizGo(0);

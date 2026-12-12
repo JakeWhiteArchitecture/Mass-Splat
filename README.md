@@ -59,6 +59,8 @@ Built by Jake White Architecture.
 - **Image:** saves the current view full screen.
 - Saved pictures always show the whole scan at full size, with the edges of the massing smoothed.
 - **Save / Open:** keeps the project as a `.json` file (masses, what has been removed, settings). The healing is worked out again when the project is opened, from the view it opens in.
+- **Perspective / Parallel** (top bar, or `P`): switches between an ordinary perspective view and a parallel one
+  (no perspective - things do not get smaller with distance), from the same viewpoint, and back again.
 - **Export .glb:** exports the massing for use in other 3D software.
 - **Save splat:** writes the scan as you have edited it to one `.spz` file - removed parts left out, healed
   patches, bulges, flattening and clone-brush strokes included. It is saved level, to scale and with the ground at
@@ -98,6 +100,7 @@ It can also be hosted on GitHub Pages as it is: turn on Pages for the `main` bra
 | Ctrl+Z | Undo | Del | Delete |
 | Shift (drawing) | Lock direction | Enter (drawing) | Apply typed size / close |
 | Esc | Cancel | Double-click | Orbit round that point |
+| P | Perspective / parallel view | | |
 
 ---
 

@@ -15,11 +15,12 @@ input[type=range] { width:140px; accent-color:var(--acc); }
   background:var(--bar); border-bottom:1px solid var(--line); z-index:5; }
 #brand { font-weight:700; letter-spacing:.02em; margin-right:12px; }
 #brand b { color:var(--acc); }
-.tb { display:flex; align-items:center; gap:6px; background:none; border:0; border-radius:5px; padding:5px 8px; color:var(--dim); }
+.tb { display:flex; align-items:center; gap:6px; background:none; border:0; border-radius:5px; padding:5px 8px; color:var(--dim); white-space:nowrap; flex:none; }
 .tb:hover { background:var(--bar2); color:var(--text); }
+.tb.on { background:var(--bar2); color:var(--text); }
 .tb svg { width:17px; height:17px; }
-#splatInfo { margin-left:auto; color:var(--dim); font-size:12px; }
-#surfInfo { margin-left:14px; font-size:12px; padding:3px 8px; border-radius:10px; background:var(--bar2); color:var(--text); }
+#splatInfo { margin-left:auto; color:var(--dim); font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
+#surfInfo { white-space:nowrap; margin-left:14px; font-size:12px; padding:3px 8px; border-radius:10px; background:var(--bar2); color:var(--text); }
 #gpuWarn { margin-left:8px; font-size:12px; padding:3px 8px; border-radius:10px; background:var(--rm); color:#fff; cursor:help; white-space:nowrap; }
 
 /* bottom toolbar */
