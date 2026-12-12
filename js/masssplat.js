@@ -2823,7 +2823,9 @@ function evStartInside(half, pw, ph) {
   // how tall: from just under the ground to the top of nearly everything that stands in that footprint
   const ys = []; for (let k = 0; k < sb.pts.length; k += 3) if (sb.pts[k] >= b.x0 && sb.pts[k] <= b.x1 && sb.pts[k + 2] >= b.z0 && sb.pts[k + 2] <= b.z1) ys.push(sb.pts[k + 1]);
   if (ys.length < 10) return false; ys.sort((a, c) => a - c);
-  let lo = evPc(ys, 0.02), hi = evPc(ys, 0.985) + 0.75; if (groundY - 0.3 > lo - 3 && groundY - 0.3 < hi - 1) lo = groundY - 0.3;
+  // (the top: the highest things standing there, bar the odd stray splat, and a metre and a half clear above them,
+  // so that ridges and chimneys are not cut off)
+  let lo = evPc(ys, 0.02), hi = evPc(ys, 0.999) + 1.5; if (groundY - 0.3 > lo - 3 && groundY - 0.3 < hi - 1) lo = groundY - 0.3;
   if (hi - lo < 2) hi = lo + 2;
   elev.c.set((b.x0 + b.x1) / 2, (lo + hi) / 2, (b.z0 + b.z1) / 2); elev.top = (hi - lo) / 2; elev.bot = -elev.top;
   const corners = [[b.x0, b.z0], [b.x0, b.z1], [b.x1, b.z0], [b.x1, b.z1]].map(([x, z]) => new THREE.Vector3(x - elev.c.x, 0, z - elev.c.z));

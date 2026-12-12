@@ -72,7 +72,7 @@ Built by Jake White Architecture.
   - **Where they start.** The first time, MassSplat looks for the buildings in the scan (walls show up as flat
     splats standing upright, packed thick at wall height, where trees and hedges do not) and stands each elevation
     two metres in front of them, looking in: the building is drawn sharp, with the trees behind it as a backdrop
-    rather than in the way. The crop runs from just under the ground to above the roofs, and **Depth shown** is set
+    rather than in the way. The crop runs from just under the ground to a metre and a half clear of the highest roof or chimney, and **Depth shown** is set
     to reach the far side of the scan, which leaves out the haze and far-off background beyond. If the 3D view was
     zoomed in on one part of the scan, it is that part they stand round. It is a best guess - a hedge or a garden
     wall can be taken for a building - and everything it sets can be changed, most easily in the plan.
