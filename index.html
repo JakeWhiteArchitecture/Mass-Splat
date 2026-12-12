@@ -56,10 +56,12 @@
   <button class="tb" id="bSave" title="Save the project"><svg><use href="#i-save"/></svg>Save</button>
   <button class="tb" id="bSplatOut" title="Save the scan as edited (removals, healing, bulges, clone brush) as one .spz file, level and to scale"><svg><use href="#i-save"/></svg>Save splat</button>
   <button class="tb" id="bGlb" title="Export the massing as .glb"><svg><use href="#i-cube"/></svg>Export .glb</button>
+  <button class="tb" id="bModel" title="Import an OBJ or FBX model (pick it together with its .mtl and pictures), place it, and hide parts of it"><svg><use href="#i-cube"/></svg>Model</button>
   <button class="tb" id="bView" title="Switch between a perspective view and a parallel one (no perspective), from the same viewpoint (P)"><svg><use href="#i-cube"/></svg><span id="bViewText">Perspective</span></button>
   <button class="tb" id="bCredits" title="Credits and licences">Credits</button>
   <input id="file" type="file" class="hidden" accept=".ply,.spz,.splat,.ksplat,.zip,.sog,.rad">
   <input id="projFile" type="file" accept=".json" class="hidden">
+  <input id="modelFile" type="file" class="hidden" multiple accept=".obj,.mtl,.fbx,.png,.jpg,.jpeg,.webp,.bmp,.gif,.tga">
   <div id="splatInfo">No splat loaded</div>
   <div id="surfInfo">Plane: level 0.00 m</div>
   <div id="gpuWarn" class="hidden" title="This browser is drawing with software instead of your graphics card, so everything will be many times slower. In Chrome or Edge: Settings, System, turn on 'Use graphics acceleration when available', then restart the browser.">Graphics card not in use (slow)</div>
@@ -119,6 +121,26 @@
   <div class="f" title="Fill the hole with the ground or wall that runs through it, copied from round about"><span>Heal surfaces</span><input type="checkbox" id="rmHeal" checked></div>
   <div class="f" title="Look for the shadow the removed thing cast on the ground and lighten it"><span>Remove its shadow</span><input type="checkbox" id="rmShadow"></div>
   <div class="row"><button class="btn pri" id="rmGo" title="Remove everything inside the boxes and heal the hole, once, as a single shape. Undo brings it back.">Process</button><button class="btn" id="rmCancel">Cancel</button></div>
+</div>
+
+<!-- imported model -->
+<div id="mdBox" class="card hidden" style="top:50px;left:12px;width:280px;padding:10px 12px">
+  <h3>Model</h3>
+  <select id="mdPick" class="hidden" style="width:100%;margin-top:6px"></select>
+  <div id="mdInfo"></div>
+  <div id="mdNote" class="hidden"></div>
+  <div id="mdRows">
+    <div class="f" title="What one unit in the file stands for"><span>File units</span><select id="mdUnit"><option value="mm">Millimetres</option><option value="cm">Centimetres</option><option value="m">Metres</option><option value="in">Inches</option><option value="ft">Feet</option></select></div>
+    <div class="f" title="Tick if the model comes in lying on its side: many CAD programs write Z as up"><span>Z is up in the file</span><input type="checkbox" id="mdZup"></div>
+    <div class="f"><span>Turn °</span><input id="mdTurn" type="number" step="1" value="0"></div>
+    <div class="f" title="Raise or lower it from where it was placed"><span>Lift (mm)</span><input id="mdLift" type="number" step="50" value="0"></div>
+    <div class="row"><button class="btn" id="mdPlace" title="Then click a spot in the scan: the middle of the model's base goes there">Place by clicking</button></div>
+    <div class="row"><button class="btn" id="mdHide" title="Then click parts of the model to hide them">Hide parts</button><button class="btn" id="mdShowAll" title="Bring back every hidden part" disabled>Show all meshes</button></div>
+    <div id="mdHiddenCount"></div>
+    <div id="mdHidden"></div>
+  </div>
+  <div class="row"><button class="btn" id="mdImport" title="Pick the .obj with its .mtl and pictures, or the .fbx with its pictures, all in one go">Import OBJ / FBX…</button></div>
+  <div class="row"><button class="btn" id="mdRemove">Remove model</button><button class="btn" id="mdClose">Close</button></div>
 </div>
 
 <!-- selected mass -->

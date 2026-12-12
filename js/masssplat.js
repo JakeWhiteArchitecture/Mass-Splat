@@ -57,7 +57,7 @@ const shadowRegs = new Set();
 // to cast a shadow the scan is switched to "no shadows" once and then left alone.
 function updateShadows() {
   if (!sshadow) return;
-  const casts = sun.castShadow && (masses.some((m) => m.kind !== "remove") || $("scanShadows").checked);
+  const casts = sun.castShadow && (masses.some((m) => m.kind !== "remove") || models.length > 0 || $("scanShadows").checked);
   if (splat) splat.receiveShadow = casts;
   if (casts || shadowsLive || shadowsStale) sshadow.update();
   shadowsLive = casts; shadowsStale = false;
@@ -72,6 +72,8 @@ function syncShadows() {
     // a mirror's look is its reflection, which doesn't dim in shade: a shadow layer over it would only grey it out
     want.add(o);
   });
+  // imported models: each part that is showing (a very large model is left out - it still shades itself)
+  for (const m of models) if (m.parts.length <= 1500) for (const o of m.parts) if (o.visible && o.castShadow && !o.isSkinnedMesh && !o.isInstancedMesh && !o.userData.noShadow) want.add(o);
   for (const pm of [...healMeshes.values(), paintMesh]) if (pm && pm.parent) { pm.castShadow = false; pm.receiveShadow = true; want.add(pm); }
   for (const o of shadowRegs) if (!want.has(o)) { sshadow.remove(o); shadowRegs.delete(o); shadowsStale = true; }
   for (const o of want) if (!shadowRegs.has(o)) {
@@ -94,6 +96,8 @@ const grid = new THREE.GridHelper(60, 60, 0x5a6070, 0x3a3f48);
 grid.material.transparent = true; grid.material.opacity = 0.5;
 scene.add(grid);
 const massGroup = new THREE.Group(); scene.add(massGroup);
+const modelGroup = new THREE.Group(); scene.add(modelGroup);   // imported OBJ / FBX models
+let models = [], curModel = null, pendingModels = [], modelSeq = 0;
 const removeGroup = new THREE.Group(); scene.add(removeGroup);
 // Remove boxes that are waiting to be processed show the splats inside them at half strength (dimEdit), so you can
 // see what will go. Once processed, the splats are made transparent in the scan's data (see applyDataCuts); cutEdit
@@ -235,6 +239,7 @@ addEventListener("dragover", (e) => e.preventDefault());
 addEventListener("drop", (e) => {
   e.preventDefault();
   const f = e.dataTransfer.files[0]; if (!f) return;
+  if ([...e.dataTransfer.files].some((x) => /\.(obj|fbx)$/i.test(x.name))) return importModel([...e.dataTransfer.files]);
   if (f.name.endsWith(".json")) openProject(f); else loadSplat(f);
 });
 
@@ -985,7 +990,7 @@ function edgeDist(H, x, y) {
 // Render this view without the massing and guides, and return a function giving the on-screen colour at a world point
 // (null if it's off screen or nothing is drawn there).
 function screenSampler() {
-  const hideList = [massGroup, removeGroup, grid, guides, markers, shadowCatcher], was = hideList.map((o) => o.visible);
+  const hideList = [massGroup, modelGroup, removeGroup, grid, guides, markers, shadowCatcher], was = hideList.map((o) => o.visible);
   hideList.forEach((o) => (o.visible = false));
   // the scan's own colours: no added sun shadows (they'd be copied into the patch)
   // (by strength, not by switching the sun's shadows off: that would make three.js rebuild every material)
@@ -1473,11 +1478,12 @@ function setMode(m, keepDock) {
       : "Click to level the surface inside the circle to the ground round it · [ ] radius · Ctrl+Z undoes";
   } if (bulgeRing) bulgeRing.visible = false;
   $("calMeasured").textContent = "–";
-  brushRing.visible = false; srcMark.visible = m === "clone" && !!paint.src;
+  brushRing.visible = false; srcMark.visible = m === "clone" && !!paint.src; partGlow.visible = false;
   document.querySelectorAll("[data-mode]").forEach((b) => b.classList.toggle("on", b.dataset.mode === m));
   const mb = document.querySelector(`.tool[data-mode="${m}"]`);
   if (!keepDock && mb?.dataset.dock && mb.dataset.dock !== document.body.dataset.dock) setDock(mb.dataset.dock, true);
   rebuild(); updateHud();
+  if (!$("mdBox").classList.contains("hidden")) showModel();
 }
 // The bottom dock shows either the scan tools (import, remove, clone) or the modelling tools (select and push/pull,
 // draw, line, duplicate); picking a surface, measuring, undo, views and settings are on both.
@@ -1497,6 +1503,8 @@ const hints = {
   draw: ["First corner", "Along the first edge, or type length,width in mm (e.g. 6000,4500) and Enter", "Depth, or type it (mm) and Enter", "Height, or type it (mm) and Enter"],
   drawV: ["Bottom corner on the face", "Opposite top corner", "Depth out from the face"],
   surface: "Click a wall, the ground, a terrace, or a face of a mass",
+  parts: "Click a part of the imported model to hide it · Show all meshes (Model panel) brings them back · Esc when done",
+  placeModel: "Click where the model should stand",
   ground: "Click a point on the ground in the splat: it becomes level 0.",
   level: "Click a point in the splat: new masses are drawn from its height.",
   level3: ["Ground point 1 of 3", "Ground point 2 of 3, well apart", "Ground point 3 of 3"],
@@ -1562,6 +1570,7 @@ el.addEventListener("pointerdown", (e) => {
 });
 el.addEventListener("pointermove", (e) => {
   setRay(e);
+  if (mode === "parts") return partsHover();
   if (mode === "clone") return cloneMove();
   if (drag) {
     const m = drag.m;
@@ -1630,6 +1639,8 @@ el.addEventListener("pointerdown", (e) => { downAt = [e.clientX, e.clientY]; });
 el.addEventListener("click", (e) => {
   if (!downAt || Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) > 5) return;
   setRay(e);
+  if (mode === "parts") return partsClick();
+  if (mode === "placeModel") return placeModelClick();
   if (isDraw()) return drawClick();
   if (mode === "line") { if (poly) return polyClick(); if (!lineA) { const mh = pickMass(); if (!mh || mh.object.userData.kind !== "walls") return polyClick(); } return lineClick(); }
   if (mode === "bulge") return bulgeClick(e.shiftKey);
@@ -2208,7 +2219,7 @@ addEventListener("keydown", (e) => {
   const k = e.key.toLowerCase();
   if (keys.ctrl && k === "z") { e.preventDefault(); if (mode === "clone" && paint.strokes.length) { paint.strokes.pop(); rebuildPaint(); } else undo(); }
   else if (mode === "clone" && (k === "[" || k === "]")) cloneSize(k === "[" ? 0.8 : 1.25);
-  else if (k === "escape") { if (document.body.classList.contains("clean")) toggleClean(); else setMode(mode); }
+  else if (k === "escape") { if (document.body.classList.contains("clean")) toggleClean(); else if (mode === "parts" || mode === "placeModel") { el.style.cursor = ""; setMode("select", true); } else setMode(mode); }
   else if (k === "h") toggleClean();
   else if (k === "d") setMode("draw");
   else if (k === "r") setMode("remove");
@@ -2244,9 +2255,9 @@ function shot(name, showMass, then, tries = 0) {
     setTimeout(() => shot(name, showMass, then, tries + 1), 100); return;
   }
   if (tries >= 3) updateHud();
-  const vis = [massGroup.visible, grid.visible, markers.visible], op = matMass.opacity;
+  const vis = [massGroup.visible, grid.visible, markers.visible, modelGroup.visible], op = matMass.opacity;
   const gv = guides.visible, rv = removeGroup.visible; guides.visible = false; removeGroup.visible = false;
-  massGroup.visible = showMass; grid.visible = false; markers.visible = false;
+  massGroup.visible = showMass; modelGroup.visible = showMass; grid.visible = false; markers.visible = false; partGlow.visible = false;
   const sel = selected; if (sel != null) { selected = null; rebuild(); }   // no orange outline in the picture
   setOpacity(1);
   // The picture is drawn at up to twice the size and scaled back down, which smooths the edges of the massing (the
@@ -2263,7 +2274,7 @@ function shot(name, showMass, then, tries = 0) {
     url = k.toDataURL("image/png");
     renderer.setPixelRatio(fullPR); spark.maxPixelRadius = mpr;
   } else { renderer.render(scene, camera); url = cv.toDataURL("image/png"); }
-  [massGroup.visible, grid.visible, markers.visible] = vis; setOpacity(op); guides.visible = gv; removeGroup.visible = rv;
+  [massGroup.visible, grid.visible, markers.visible, modelGroup.visible] = vis; setOpacity(op); guides.visible = gv; removeGroup.visible = rv;
   if (sel != null) { selected = sel; rebuild(); }
   renderer.render(scene, camera);   // put the ordinary view straight back (the drawing surface was resized)
   speed.exporting = false; syncCuts();
@@ -2300,7 +2311,7 @@ function applySplatState(s) {
   splat.position.fromArray(s.position); splat.quaternion.fromArray(s.quaternion); splat.scale.setScalar(s.scale);
 }
 $("bSave").onclick = () => {
-  const data = { app: "MassSplat", version: 1, level, groundY, splat: splatState(), masses, voids, nextId, paint: paint.strokes,
+  const data = { app: "MassSplat", version: 1, level, groundY, splat: splatState(), masses, voids, nextId, paint: paint.strokes, models: models.map(modelState),
     camera: { position: camera.position.toArray(), target: controls.target.toArray(), fov: persp.fov, parallel: camera === ortho } };
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 1)], { type: "application/json" }));
@@ -2311,6 +2322,8 @@ $("projFile").onchange = (e) => e.target.files[0] && openProject(e.target.files[
 async function openProject(file) {
   const d = JSON.parse(await file.text());
   paint.strokes = d.paint || []; rebuildPaint();
+  pendingModels = d.models || []; for (const m of models) applyModelState(m);
+  if (pendingModels.some((pm) => !models.some((m) => m.name === pm.name))) setTimeout(() => updateHud("This project used " + pendingModels.map((pm) => pm.name).join(", ") + ": import it again (Model) and it goes back where it was."), 600);
   masses = d.masses || []; voids = d.voids || []; nextId = d.nextId || masses.length + 1; groundY = d.groundY ?? d.level ?? 0; setLevel(d.level || 0);
   if (d.camera) {
     camera.position.fromArray(d.camera.position); controls.target.fromArray(d.camera.target);
@@ -2330,6 +2343,188 @@ $("bGlb").onclick = () => {
     a.download = "massing.glb"; a.click();
   }, (err) => alert("Export failed: " + err), { binary: true, onlyVisible: true });
 };
+
+// ---------- Imported models (OBJ / FBX) ----------
+// Pick the model together with its material file and pictures (.obj + .mtl + textures, or .fbx + textures): a browser
+// can only read the files it is handed, so anything the model points to has to be in the same pick. The materials
+// are rebuilt as the same kind the massing uses, so they sit in the same light and shadow as everything else.
+const UNITS = { mm: 0.001, cm: 0.01, m: 1, in: 0.0254, ft: 0.3048 };
+// drawn over the part under the mouse while hiding parts
+const partGlow = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ color: 0xf08a24, transparent: true, opacity: 0.45, depthTest: false, side: THREE.DoubleSide }));
+partGlow.matrixAutoUpdate = false; partGlow.visible = false; partGlow.renderOrder = 998; partGlow.frustumCulled = false; scene.add(partGlow);
+
+function standardMaterial(m, note) {
+  if (!m || (!m.isMeshPhongMaterial && !m.isMeshLambertMaterial && !m.isMeshBasicMaterial && !m.isMeshStandardMaterial)) return m;
+  const live = (t) => (t && t.image ? t : null);            // a picture that never arrived is dropped, not drawn black
+  if (m.map && !m.map.image) note.lost = true;
+  const out = m.isMeshStandardMaterial ? m : new THREE.MeshStandardMaterial({
+    name: m.name, color: m.color ? m.color.clone() : new THREE.Color(0xcccccc), map: live(m.map),
+    // shininess (0 to about 1000) to roughness: mirror-smooth finishes are rare in building models, so it stays above 0.3
+    roughness: Math.min(1, Math.max(0.3, Math.sqrt(2 / (2 + (m.shininess ?? 10))))), metalness: 0,
+    normalMap: live(m.normalMap), bumpMap: live(m.bumpMap), bumpScale: m.bumpScale ?? 1, alphaMap: live(m.alphaMap),
+    emissive: m.emissive ? m.emissive.clone() : new THREE.Color(0), emissiveMap: live(m.emissiveMap), emissiveIntensity: m.emissiveIntensity ?? 1,
+    aoMap: live(m.aoMap), opacity: m.opacity ?? 1, transparent: !!m.transparent || (m.opacity ?? 1) < 1, alphaTest: m.alphaTest ?? 0,
+    vertexColors: !!m.vertexColors, flatShading: !!m.flatShading,
+  });
+  if (m.normalMap && m.normalScale && out.normalScale) out.normalScale.copy(m.normalScale);
+  // some programs write a black colour next to a picture, meaning "use the picture": black times anything is black
+  // (and if that picture is missing, a neutral grey rather than a black wall)
+  if (m.map && out.color.r + out.color.g + out.color.b < 0.02) out.color.set(out.map ? 0xffffff : 0xb8b8b8);
+  out.side = THREE.DoubleSide;                              // exported faces are often wound the wrong way round
+  if (out.map) out.map.anisotropy = 8;
+  return out;
+}
+async function importModel(files) {
+  const main = files.find((f) => /\.(obj|fbx)$/i.test(f.name));
+  if (!main) { updateHud("Pick an .obj or .fbx file (with its .mtl and pictures)."); return; }
+  busy("Opening " + main.name + "…", true); await new Promise((r) => setTimeout(r, 30));
+  const urls = [];
+  try {
+    const byName = new Map(files.map((f) => [f.name.toLowerCase(), f])), missing = new Set(), note = {};
+    const manager = new THREE.LoadingManager();
+    let started = false, finished; const done = new Promise((r) => (finished = r));
+    manager.onStart = () => (started = true); manager.onLoad = () => finished();
+    manager.setURLModifier((url) => {
+      if (/^(blob|data):/i.test(url)) return url;            // (FBX files can carry their pictures inside)
+      let base = url.split(/[\\/]/).pop().split("?")[0]; try { base = decodeURIComponent(base); } catch (e) {}
+      const f = byName.get(base.toLowerCase());
+      if (!f) { missing.add(base); return "data:,"; }
+      const u = URL.createObjectURL(f); urls.push(u); return u;
+    });
+    if (files.some((f) => /\.tga$/i.test(f.name))) { const { TGALoader } = await import("three/addons/loaders/TGALoader.js"); manager.addHandler(/\.tga$/i, new TGALoader(manager)); }
+    let obj, fileUnit = null;
+    if (/\.fbx$/i.test(main.name)) {
+      const { FBXLoader } = await import("three/addons/loaders/FBXLoader.js");
+      obj = new FBXLoader(manager).parse(await main.arrayBuffer(), "");
+      const cm = obj.userData?.unitScaleFactor ?? 1;         // FBX says how many centimetres its unit is
+      fileUnit = Object.keys(UNITS).find((k) => Math.abs(UNITS[k] - cm * 0.01) < 1e-4 * UNITS[k]) ?? null;
+    } else {
+      const [{ OBJLoader }, { MTLLoader }] = await Promise.all([import("three/addons/loaders/OBJLoader.js"), import("three/addons/loaders/MTLLoader.js")]);
+      const text = await main.text(), loader = new OBJLoader(manager);
+      const want = (text.match(/^mtllib\s+(.+)$/m)?.[1] ?? "").trim().split(/[\\/]/).pop().toLowerCase();
+      const mtl = byName.get(want) ?? files.find((f) => /\.mtl$/i.test(f.name));
+      if (mtl) { const mc = new MTLLoader(manager).parse(await mtl.text(), ""); mc.preload(); loader.setMaterials(mc); }
+      else note.noMtl = true;
+      obj = loader.parse(text);
+    }
+    await new Promise((r) => setTimeout(r, 0));
+    if (started) await Promise.race([done, new Promise((r) => setTimeout(r, 30000))]);   // wait for the pictures
+    // lights and cameras saved in the file would change the scene's own lighting: leave them out
+    const drop = []; obj.traverse((o) => { if (o.isLight || o.isCamera) drop.push(o); }); drop.forEach((o) => o.parent?.remove(o));
+    const parts = [], seen = new Map();
+    obj.traverse((o) => {
+      if (!o.isMesh) return;
+      const fix = (mm) => { if (!seen.has(mm)) seen.set(mm, standardMaterial(mm, note)); return seen.get(mm); };
+      o.material = Array.isArray(o.material) ? o.material.map(fix) : fix(o.material);
+      const mats = Array.isArray(o.material) ? o.material : [o.material];
+      o.castShadow = !mats.every((mm) => mm.transparent); o.receiveShadow = true;
+      if (!o.geometry.attributes.normal) o.geometry.computeVertexNormals();
+      o.userData.part = parts.length; parts.push(o);
+    });
+    if (!parts.length) throw new Error("there are no surfaces in it");
+    const root = new THREE.Group(), inner = new THREE.Group(); inner.add(obj); root.add(inner);
+    const raw = new THREE.Box3().setFromObject(obj), big = Math.max(...raw.getSize(new THREE.Vector3()).toArray());
+    const m = { id: ++modelSeq, name: main.name, root, inner, parts, hidden: new Set(), urls,
+      // the file's own unit if it says; otherwise a guess from its size (a building is rarely 2 km or 2 m long)
+      unit: fileUnit ?? (big > 2000 ? "mm" : big > 200 ? "cm" : "m"), zup: false, turn: 0, lift: 0,
+      pos: new THREE.Vector3(controls.target.x, groundY, controls.target.z), note: "" };
+    const bits = [];
+    if (note.noMtl) bits.push("No .mtl file was picked with it, so it is shown plain.");
+    if (missing.size) bits.push(`${missing.size} picture${missing.size > 1 ? "s" : ""} it uses ${missing.size > 1 ? "were" : "was"} not in the pick (${[...missing].slice(0, 4).join(", ")}${missing.size > 4 ? "…" : ""}): import again with ${missing.size > 1 ? "them" : "it"} selected too.`);
+    m.note = bits.join(" ");
+    models.push(m); curModel = m; modelGroup.add(root);
+    applyModelState(m); layoutModel(m);
+    shadowsStale = true; showModel(true);
+    updateHud(`Imported ${m.name}: ${parts.length.toLocaleString()} part${parts.length > 1 ? "s" : ""}.`);
+  } catch (e) { console.warn("model import failed", e); urls.forEach((u) => URL.revokeObjectURL(u)); updateHud("Could not open " + main.name + ": " + (e.message || e)); }
+  busy();
+}
+// Stand the model where its settings say: scaled to metres, turned upright, its base centre on "pos".
+function layoutModel(m) {
+  const { root, inner } = m;
+  root.position.set(0, 0, 0); root.rotation.set(0, 0, 0);
+  inner.position.set(0, 0, 0); inner.rotation.set(m.zup ? -Math.PI / 2 : 0, 0, 0); inner.scale.setScalar(UNITS[m.unit] ?? 1);
+  root.updateMatrixWorld(true);
+  const box = new THREE.Box3(); for (const o of m.parts) box.expandByObject(o);   // (whole model, hidden parts included, so it does not shift)
+  const c = box.getCenter(new THREE.Vector3()); m.size = box.getSize(new THREE.Vector3());
+  inner.position.set(-c.x, -box.min.y, -c.z);
+  root.rotation.y = THREE.MathUtils.degToRad(m.turn); root.position.copy(m.pos); root.position.y += m.lift;
+  root.updateMatrixWorld(true); shadowsStale = true;
+}
+const modelState = (m) => ({ name: m.name, unit: m.unit, zup: m.zup, turn: m.turn, lift: m.lift, pos: m.pos.toArray(), hidden: [...m.hidden] });
+// a project file remembers where each model stood and which parts were hidden: applied when that file is imported
+function applyModelState(m) {
+  const i = pendingModels.findIndex((pm) => pm.name === m.name); if (i < 0) return;
+  const st = pendingModels.splice(i, 1)[0];
+  m.unit = st.unit in UNITS ? st.unit : m.unit; m.zup = !!st.zup; m.turn = +st.turn || 0; m.lift = +st.lift || 0; m.pos.fromArray(st.pos);
+  m.hidden = new Set((st.hidden || []).filter((k) => k < m.parts.length)); m.parts.forEach((o, k) => (o.visible = !m.hidden.has(k)));
+  layoutModel(m);
+}
+const partName = (o, k) => o.name || (Array.isArray(o.material) ? o.material[0] : o.material)?.name || "Part " + (k + 1);
+function showModel(open) {
+  if (open != null) $("mdBox").classList.toggle("hidden", !open);
+  $("bModel").classList.toggle("on", !$("mdBox").classList.contains("hidden"));
+  const m = curModel, has = !!m;
+  $("mdPick").classList.toggle("hidden", models.length < 2);
+  $("mdPick").innerHTML = models.map((x) => `<option value="${x.id}">${x.name.replace(/[<>&"]/g, "")}</option>`).join(""); if (m) $("mdPick").value = m.id;
+  $("mdRows").classList.toggle("hidden", !has);
+  $("mdInfo").textContent = has ? `${m.name} · ${m.parts.length.toLocaleString()} part${m.parts.length > 1 ? "s" : ""} · ${m.size.x.toFixed(1)} × ${m.size.z.toFixed(1)} × ${m.size.y.toFixed(1)} m high` : "No model yet. Pick an .obj with its .mtl and pictures, or an .fbx with its pictures, all in one go.";
+  if (!has) return;
+  $("mdUnit").value = m.unit; $("mdZup").checked = m.zup; $("mdTurn").value = +m.turn.toFixed(2); $("mdLift").value = Math.round(m.lift * 1000);
+  $("mdNote").textContent = m.note; $("mdNote").classList.toggle("hidden", !m.note);
+  $("mdHide").classList.toggle("on", mode === "parts"); $("mdHide").textContent = mode === "parts" ? "Click parts to hide…" : "Hide parts";
+  $("mdPlace").classList.toggle("on", mode === "placeModel");
+  $("mdShowAll").disabled = !m.hidden.size;
+  $("mdHidden").innerHTML = [...m.hidden].sort((a, b) => a - b).map((k) => `<button class="chip" data-part="${k}" title="Show this part again">${partName(m.parts[k], k).replace(/[<>&"]/g, "").slice(0, 28)} ✕</button>`).join("");
+  $("mdHiddenCount").textContent = m.hidden.size ? `${m.hidden.size} hidden (click one to bring it back)` : "";
+}
+function showPart(m, k, on) {
+  m.parts[k].visible = on; if (on) m.hidden.delete(k); else m.hidden.add(k);
+  shadowsStale = true; partGlow.visible = false; showModel();
+}
+// The model part under the mouse: the nearest one that is showing.
+function pickPart() {
+  for (const h of ray.intersectObjects(modelGroup.children, true)) {
+    const o = h.object; if (!o.isMesh || o.userData.part == null) continue;
+    let vis = true; for (let q = o; q; q = q.parent) vis = vis && q.visible;
+    if (!vis) continue;
+    return { o, m: models.find((x) => x.parts[o.userData.part] === o), point: h.point };
+  }
+  return null;
+}
+function partsHover() {
+  const h = pickPart();
+  partGlow.visible = !!h;
+  if (h) { partGlow.geometry = h.o.geometry; partGlow.matrix.copy(h.o.matrixWorld); partGlow.matrixWorld.copy(h.o.matrixWorld); }
+  el.style.cursor = h ? "pointer" : "";
+}
+function partsClick() { const h = pickPart(); if (h?.m) { curModel = h.m; showPart(h.m, h.o.userData.part, false); } }
+function placeModelClick() {
+  const p = pickAny(); if (!p || !curModel) return;
+  curModel.pos.copy(p); layoutModel(curModel); setMode("select", true); showModel();
+}
+function removeModel(m) {
+  modelGroup.remove(m.root); models = models.filter((x) => x !== m); if (curModel === m) curModel = models[models.length - 1] ?? null;
+  const texes = new Set(), mats = new Set();
+  for (const o of m.parts) { o.geometry.dispose(); for (const mm of Array.isArray(o.material) ? o.material : [o.material]) mats.add(mm); }
+  for (const mm of mats) { for (const k in mm) if (mm[k]?.isTexture) texes.add(mm[k]); mm.dispose(); }
+  texes.forEach((t) => t.dispose()); m.urls.forEach((u) => URL.revokeObjectURL(u));
+  partGlow.visible = false; shadowsStale = true; if (mode === "parts" || mode === "placeModel") setMode("select", true); showModel();
+}
+$("bModel").onclick = () => { if (!models.length && $("mdBox").classList.contains("hidden")) $("modelFile").click(); showModel($("mdBox").classList.contains("hidden")); };
+$("mdImport").onclick = () => $("modelFile").click();
+$("modelFile").onchange = (e) => { const fs = [...e.target.files]; e.target.value = ""; if (fs.length) importModel(fs); };
+$("mdPick").onchange = (e) => { curModel = models.find((m) => m.id === +e.target.value) ?? curModel; showModel(); };
+$("mdUnit").onchange = (e) => { if (curModel) { curModel.unit = e.target.value; layoutModel(curModel); showModel(); } };
+$("mdZup").onchange = (e) => { if (curModel) { curModel.zup = e.target.checked; layoutModel(curModel); showModel(); } };
+$("mdTurn").onchange = (e) => { if (curModel) { curModel.turn = +e.target.value || 0; layoutModel(curModel); } };
+$("mdLift").onchange = (e) => { if (curModel) { curModel.lift = (+e.target.value || 0) / 1000; layoutModel(curModel); } };
+$("mdPlace").onclick = () => { setMode(mode === "placeModel" ? "select" : "placeModel", true); showModel(); };
+$("mdHide").onclick = () => { setMode(mode === "parts" ? "select" : "parts", true); el.style.cursor = ""; showModel(); };
+$("mdShowAll").onclick = () => { const m = curModel; if (!m) return; m.parts.forEach((o) => (o.visible = true)); m.hidden.clear(); shadowsStale = true; showModel(); };
+$("mdHidden").onclick = (e) => { const b = e.target.closest("[data-part]"); if (b && curModel) showPart(curModel, +b.dataset.part, true); };
+$("mdRemove").onclick = () => { if (curModel) removeModel(curModel); };
+$("mdClose").onclick = () => { if (mode === "parts" || mode === "placeModel") setMode("select", true); showModel(false); };
 
 // ---------- Save the scan as edited ----------
 // One .spz file holding the scan as it now stands: removed parts left out, bulges and flattening as edited, healed
@@ -2461,7 +2656,7 @@ $("bEnv").onclick = () => {
   // high resolution: a flat mirror face magnifies a small patch of the capture, so a coarse one shows as blobs
   const rt = new THREE.WebGLCubeRenderTarget(1024), cam = new THREE.CubeCamera(0.05, 2000, rt);
   cam.position.copy(controls.target).add(new THREE.Vector3(0, 1.2, 0));
-  const hide = [massGroup, removeGroup, grid, guides, markers, shadowCatcher], was = hide.map((o) => o.visible);
+  const hide = [massGroup, modelGroup, removeGroup, grid, guides, markers, shadowCatcher], was = hide.map((o) => o.visible);
   hide.forEach((o) => (o.visible = false));
   // where the scan has no sky (straight up, gaps), reflect a pale overcast sky rather than black
   // (a dome 40 m out: nearer than the capture's own far backdrop, which is often dark, but beyond the site itself)
@@ -2680,7 +2875,7 @@ $("wDone").onclick = wizClose;
 $("bWiz").onclick = () => (wiz.open && !$("wiz").classList.contains("hidden") ? wizClose() : wizGo(splat ? 1 : 0));
 
 // handle for scripting and tests in the browser console
-window.MassSplat = { THREE, get camera() { return camera; }, persp, ortho, setParallel, controls, scene, spark, speed, lod, perf: perfText, fullOnScreen, pickAt: (x, y) => { setRay({ clientX: x, clientY: y }); return pickSplat(); }, fitSurface, findUp, scanBytes, shTurnMatrix, shTurned, SH_LEVELS, get splat() { return splat; }, get masses() { return masses; }, get voids() { return voids; }, healMeshes, processRemove, job, get removal() { return { waiting: waiting().length, voids: voids.length, cut: cutSaved.size, healed: healMeshes.size, faint: dimEdit.children.length, hiding: cutEdit.children.length }; }, get groundY() { return groundY; }, get poly() { return poly; }, writeSplat: (...a) => writeSplat(...a), get vcb() { return vcb; }, get level() { return level; }, get work() { return work; }, get wizStep() { return wiz.step; }, healNotes, paint, sampler: () => screenSampler(),
+window.MassSplat = { THREE, get camera() { return camera; }, persp, ortho, setParallel, controls, scene, spark, speed, lod, perf: perfText, fullOnScreen, pickAt: (x, y) => { setRay({ clientX: x, clientY: y }); return pickSplat(); }, fitSurface, findUp, scanBytes, importModel, get models() { return models; }, modelGroup, shTurnMatrix, shTurned, SH_LEVELS, get splat() { return splat; }, get masses() { return masses; }, get voids() { return voids; }, healMeshes, processRemove, job, get removal() { return { waiting: waiting().length, voids: voids.length, cut: cutSaved.size, healed: healMeshes.size, faint: dimEdit.children.length, hiding: cutEdit.children.length }; }, get groundY() { return groundY; }, get poly() { return poly; }, writeSplat: (...a) => writeSplat(...a), get vcb() { return vcb; }, get level() { return level; }, get work() { return work; }, get wizStep() { return wiz.step; }, healNotes, paint, sampler: () => screenSampler(),
   addMass(m) { pushHistory(); const n = { roof: "flat", pitch: 40, ridge: "w", kind: "mass", ...m, id: nextId++ }; masses.push(n); rebuild(); return n.id; },
   setMat(id, mat) { const m = byId(id); if (m) { m.mat = mat; rebuild(); updatePrompt(); } }, MATS };
 wizGo(0);

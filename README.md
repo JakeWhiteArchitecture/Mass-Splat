@@ -59,6 +59,14 @@ Built by Jake White Architecture.
 - **Image:** saves the current view full screen.
 - Saved pictures always show the whole scan at full size, with the edges of the massing smoothed.
 - **Save / Open:** keeps the project as a `.json` file (masses, what has been removed, settings). The healing is worked out again when the project is opened, from the view it opens in.
+- **Model** (top bar): imports an **OBJ** or **FBX** model, for example a proposal drawn in CAD. Pick the model
+  together with everything it points to in one go - the `.obj` with its `.mtl` and texture pictures, or the `.fbx`
+  with its pictures (or drop them all on the window) - and it comes in with its colours, textures and
+  transparency, lit and shadowed like the massing. In the Model panel: set the file's units and whether Z is up,
+  turn it, lift it, and **Place by clicking** a spot in the scan. **Hide parts** lets you click individual meshes
+  to switch them off; hidden ones are listed by name (click a name to bring it back) and **Show all meshes**
+  brings back the lot. The project file remembers where each model stood and what was hidden, and puts it back
+  when you import that file again.
 - **Perspective / Parallel** (top bar, or `P`): switches between an ordinary perspective view and a parallel one
   (no perspective - things do not get smaller with distance), from the same viewpoint, and back again.
 - **Export .glb:** exports the massing for use in other 3D software.

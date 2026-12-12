@@ -95,3 +95,11 @@ body.clean #top, body.clean #tools, body.clean #hud, body.clean .card { display:
 #cleanTip { position:fixed; right:12px; bottom:12px; padding:4px 9px; border-radius:5px; background:rgba(16,18,22,.6);
   color:#aab; font-size:11px; display:none; z-index:7; }
 body.clean #cleanTip { display:block; }
+
+/* imported model panel */
+#mdInfo, #mdHiddenCount { color:var(--dim); font-size:12px; margin:6px 0 2px; line-height:1.35; }
+#mdNote { font-size:12px; margin:6px 0; padding:6px 8px; border-radius:5px; background:rgba(240,138,36,.14); line-height:1.35; }
+#mdHidden { display:flex; flex-wrap:wrap; gap:4px; max-height:110px; overflow:auto; }
+#mdHidden:empty, #mdHiddenCount:empty { display:none; }
+.chip { background:var(--bar2); border:1px solid var(--line); border-radius:10px; padding:2px 8px; font-size:11px; color:var(--text); }
+.chip:hover { border-color:var(--acc); }
