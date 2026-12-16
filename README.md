@@ -116,6 +116,12 @@ Built by Jake White Architecture.
     see-through, or the 3D view's background. The resolution is written into the files, so they place at true
     scale. Files are named like `scan-elev1-1to100.png`, and pieces `scan-elev3-x03of10-1to100.png` (counted from
     the left, and `y1` is the top row).
+  - **Save splat…** (in the Elevations bar) saves the scan itself, as the elevations show it, to one `.spz` file.
+    Floaters that are hidden are left out. Choose **Only what the elevations show** to keep just the splats inside
+    any of the four crops - in front of that view's cut, no deeper than Depth shown, within its dashed frame - which
+    takes one building or one street out of a larger scan as a clean splat of its own; or **The whole scan**. The
+    box says how many splats each would hold. The file is level and to scale, in the same place as the original, and
+    the scan you have open is not changed.
 - **Perspective / Parallel** (top bar, or `P`): switches between an ordinary perspective view and a parallel one
   (no perspective - things do not get smaller with distance), from the same viewpoint, and back again.
 - **Export .glb:** exports the massing for use in other 3D software.
