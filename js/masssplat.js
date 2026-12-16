@@ -2746,7 +2746,7 @@ function evTidy() {
 }
 function evClose() {
   if (!elev.on) return;
-  evAlignEnd(); $("evExport").classList.add("hidden");
+  evAlignEnd(); $("evExport").classList.add("hidden"); $("evSplat").classList.add("hidden");
   elev.on = false; elev.gen++; evDirty.clear(); document.body.classList.remove("elev"); $("elev").classList.add("hidden"); $("bElev").classList.remove("on");
   evTidy();                                                  // (the floaters come back)
   for (const [o, v] of evKeep.vis) o.visible = v; scene.background = evKeep.bg; spark.sortRadial = evKeep.radial;
@@ -2755,7 +2755,7 @@ function evClose() {
 }
 const evTurn = (deg) => { elev.twist = ((elev.twist + deg + 180) % 360 + 360) % 360 - 180; evTouch(); if (elev.map.open && elev.map.mpp) evMapDirty(); evMapSee(); };   // (the plan turns with the views)
 function evKey(e) {
-  if (e.key === "Escape") { if (elev.map.align) evAlignEnd(); else if (!$("evExport").classList.contains("hidden")) $("evExport").classList.add("hidden"); else evClose(); }
+  if (e.key === "Escape") { if (elev.map.align) evAlignEnd(); else if (!$("evExport").classList.contains("hidden")) $("evExport").classList.add("hidden"); else if (!$("evSplat").classList.contains("hidden")) $("evSplat").classList.add("hidden"); else evClose(); }
   else if (e.key === "ArrowLeft") evTurn(+$("evStep").value); else if (e.key === "ArrowRight") evTurn(-$("evStep").value);
   else return; e.preventDefault();
 }
@@ -3118,7 +3118,64 @@ function evDialog() {
   $("evWarn").textContent = z.big > max ? `Too large for this graphics card (${max.toLocaleString()} px a side at most for one picture): split it into more pieces, lower the resolution, use a smaller scale, or tighten the crop.` : "";
   $("evGo").disabled = z.big > max;
 }
-$("evExportBtn").onclick = () => { $("evExport").classList.remove("hidden"); evDialog(); };
+$("evExportBtn").onclick = () => { $("evSplat").classList.add("hidden"); $("evExport").classList.remove("hidden"); evDialog(); };
+
+// Save splat, from the elevations: the scan itself, as the elevations show it. Floaters that are hidden are left out,
+// and, if asked, so is everything outside the crops: a splat is kept if it lies inside any of the four views' boxes,
+// that is in front of that view's cut, no deeper than Depth shown, and within its dashed frame. It is the way to
+// take one building or one street out of a larger scan, cleaned up, as a splat file of its own.
+function evCropTest() {
+  const V = EV.map((e, i) => ({ n: evN(i), r: evRight(i), cut: elev.cut[i], lo: elev.l[i], hi: elev.r[i] })), far = elev.far > 0 ? elev.far : Infinity, c = elev.c.clone(), top = elev.top, bot = elev.bot;
+  return (x, y, z) => {
+    const dx = x - c.x, dy = y - c.y, dz = z - c.z; if (dy < bot || dy > top) return false;
+    for (const v of V) { const deep = v.cut - (dx * v.n.x + dz * v.n.z), a = dx * v.r.x + dz * v.r.z; if (deep >= 0 && deep <= far && a >= v.lo && a <= v.hi) return true; }
+    return false;
+  };
+}
+// The scan and the patches laid over it (healed surfaces, clone brush), each with where it sits.
+const evSplatLayers = () => [splat, ...healMeshes.values(), paintMesh].filter((m) => m?.packedSplats?.numSplats && m.packedSplats.packedArray).map((m) => { m.updateMatrixWorld(true); return { ps: m.packedSplats, W: m.matrixWorld }; });
+// How many splats would be saved: all those showing, and those of them inside the crops.
+function evSplatCount() {
+  const inside = evCropTest(), v = new THREE.Vector3(); let all = 0, crop = 0;
+  for (const { ps, W } of evSplatLayers()) { const arr = ps.packedArray; ps.forEachSplat((i, c) => { if (!(arr[i * 4] >>> 24)) return; all++; v.copy(c).applyMatrix4(W); if (inside(v.x, v.y, v.z)) crop++; }); }
+  return { all, crop, floaters: evTidySaved.size };
+}
+function evSplatDialog() {
+  const n = evSplatCount(), crop = $("evSplatWhat").value === "crop", f = (v) => v.toLocaleString();
+  $("evSplatNote").textContent = (crop ? `${f(n.crop)} of ${f(n.all)} splats: those inside any of the four crops, in front of its cut${elev.far > 0 ? ` and no more than ${elev.far} m deep (Depth shown)` : ""}.` : `${f(n.all)} splats.`)
+    + (n.floaters ? ` The ${f(n.floaters)} floaters hidden now are left out.` : " Floaters are showing, so they are saved too.") + " Saved level and to scale, as one .spz file. The scan you have open is not changed.";
+  $("evSplatGo").disabled = !(crop ? n.crop : n.all);
+}
+async function evSaveSplat(crop, opts = {}) {
+  if (!splat?.packedSplats?.packedArray) return null;
+  $("evSplat").classList.add("hidden"); elev.gen++;
+  busy("Writing the scan…", true); job.last = performance.now();
+  while (evBusy) await new Promise((r) => setTimeout(r, 30));
+  await new Promise((r) => setTimeout(r, 30));              // get the note on screen first
+  const undo = []; let out = null;
+  try {
+    if (crop) {                                              // what is outside is made see-through for the writing, then put back
+      const inside = evCropTest(), v = new THREE.Vector3();
+      for (const { ps, W } of evSplatLayers()) {
+        const arr = ps.packedArray, idx = new Uint32Array(ps.numSplats), was = new Uint32Array(ps.numSplats); let k = 0;
+        ps.forEachSplat((i, c) => { if (!(arr[i * 4] >>> 24)) return; v.copy(c).applyMatrix4(W); if (!inside(v.x, v.y, v.z)) { idx[k] = i; was[k++] = arr[i * 4]; arr[i * 4] &= 0x00ffffff; } });
+        undo.push({ arr, idx, was, k });
+      }
+    }
+    const bytes = await scanBytes(), name = (splatName.replace(/\.[^.]+$/, "") || "scan") + (crop ? "-cropped.spz" : "-edited.spz");
+    out = { name, bytes };
+    if (!opts.quiet) {
+      const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([bytes], { type: "application/octet-stream" })); a.download = name; a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    }
+  } catch (e) { console.warn("save scan failed", e); if (!opts.quiet) alert("Could not save the scan: " + e.message); }
+  finally { for (const u of undo) for (let j = 0; j < u.k; j++) u.arr[u.idx[j] * 4] = u.was[j]; busy(); evPump(); }
+  return out;
+}
+$("evSplatBtn").onclick = () => { $("evExport").classList.add("hidden"); $("evSplat").classList.remove("hidden"); evSplatDialog(); };
+$("evSplatWhat").onchange = evSplatDialog;
+$("evSplatCancel").onclick = () => $("evSplat").classList.add("hidden");
+$("evSplatGo").onclick = () => evSaveSplat($("evSplatWhat").value === "crop");
 $("evCancel").onclick = () => $("evExport").classList.add("hidden");
 $("evScale").oninput = (e) => { const v = +e.target.value; if (v > 0) { elev.scale = v; evDialog(); } };
 $("evDpi").oninput = (e) => { const v = +e.target.value; if (v > 0) { elev.dpi = v; evDialog(); } };
@@ -3550,7 +3607,7 @@ $("wDone").onclick = wizClose;
 $("bWiz").onclick = () => (wiz.open && !$("wiz").classList.contains("hidden") ? wizClose() : wizGo(splat ? 1 : 0));
 
 // handle for scripting and tests in the browser console
-window.MassSplat = { THREE, get camera() { return camera; }, persp, ortho, setParallel, controls, scene, spark, speed, lod, perf: perfText, fullOnScreen, pickAt: (x, y) => { setRay({ clientX: x, clientY: y }); return pickSplat(); }, fitSurface, findUp, scanBytes, elev, evOpen, evClose, evExport, evPanels, evSizes, evMapFit, evLine, evScanBox, evWallBox, evStreet, importModel, get models() { return models; }, modelGroup, shTurnMatrix, shTurned, SH_LEVELS, get splat() { return splat; }, get masses() { return masses; }, get voids() { return voids; }, healMeshes, processRemove, job, get removal() { return { waiting: waiting().length, voids: voids.length, cut: cutSaved.size, healed: healMeshes.size, faint: dimEdit.children.length, hiding: cutEdit.children.length }; }, get groundY() { return groundY; }, get poly() { return poly; }, writeSplat: (...a) => writeSplat(...a), get vcb() { return vcb; }, get level() { return level; }, get work() { return work; }, get wizStep() { return wiz.step; }, healNotes, paint, sampler: () => screenSampler(),
+window.MassSplat = { THREE, get camera() { return camera; }, persp, ortho, setParallel, controls, scene, spark, speed, lod, perf: perfText, fullOnScreen, pickAt: (x, y) => { setRay({ clientX: x, clientY: y }); return pickSplat(); }, fitSurface, findUp, scanBytes, elev, evOpen, evClose, evExport, evPanels, evSizes, evMapFit, evLine, evScanBox, evWallBox, evStreet, evSaveSplat, evSplatCount, importModel, get models() { return models; }, modelGroup, shTurnMatrix, shTurned, SH_LEVELS, get splat() { return splat; }, get masses() { return masses; }, get voids() { return voids; }, healMeshes, processRemove, job, get removal() { return { waiting: waiting().length, voids: voids.length, cut: cutSaved.size, healed: healMeshes.size, faint: dimEdit.children.length, hiding: cutEdit.children.length }; }, get groundY() { return groundY; }, get poly() { return poly; }, writeSplat: (...a) => writeSplat(...a), get vcb() { return vcb; }, get level() { return level; }, get work() { return work; }, get wizStep() { return wiz.step; }, healNotes, paint, sampler: () => screenSampler(),
   addMass(m) { pushHistory(); const n = { roof: "flat", pitch: 40, ridge: "w", kind: "mass", ...m, id: nextId++ }; masses.push(n); rebuild(); return n.id; },
   setMat(id, mat) { const m = byId(id); if (m) { m.mat = mat; rebuild(); updatePrompt(); } }, MATS };
 wizGo(0);

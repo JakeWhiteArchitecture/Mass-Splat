@@ -149,9 +149,10 @@ body.clean #cleanTip { display:block; }
 /* the hint takes whatever room is left over, and none if there is none: the buttons never get pushed off */
 #evHint { color:var(--dim); font-size:12px; flex:1 1 0; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:right; }
 #evBar .btn, #evBar select { flex:none; white-space:nowrap; }
-#evExport { top:50%; left:50%; transform:translate(-50%,-50%); width:380px; padding:14px 16px; z-index:8; }
+#evExport, #evSplat { top:50%; left:50%; transform:translate(-50%,-50%); width:380px; padding:14px 16px; z-index:8; }
+#evSplatNote { color:var(--dim); font-size:12px; line-height:1.4; margin:8px 0 2px; }
 #evList { margin:8px 0; font-size:12px; } #evList div { display:grid; grid-template-columns:52px 1fr; gap:0 8px; margin:4px 0; } #evList i { grid-column:2; font-style:normal; color:var(--dim); }
 #evWarn { color:#ff8a80; font-size:12px; line-height:1.35; } #evWarn:empty { display:none; }
 body.elev #view { visibility:hidden; }
-body.elev #tools, body.elev #hud, body.elev .card:not(#evExport) { display:none !important; }
+body.elev #tools, body.elev #hud, body.elev .card:not(#evExport):not(#evSplat) { display:none !important; }
 body.elev #top .tb:not(#bElev) { opacity:.35; pointer-events:none; }

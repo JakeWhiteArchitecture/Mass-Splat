@@ -144,6 +144,7 @@
     <label title="Hide the scan's haze while the elevations are open: big soft splats (sky, blur) and strays hanging in mid-air, which smear across rooflines and upper windows when seen from the side. Nothing is removed from the scan.">Floaters <select id="evTidy"><option value="0">shown</option><option value="1">hide a few</option><option value="2">hide more</option><option value="3">hide most</option></select></label>
     <label title="Show the massing and imported models in the elevations"><input type="checkbox" id="evMass" checked> Massing and models</label>
     <span id="evHint">Wheel: zoom · drag the dashed edges to crop (top and bottom are shared) · drag the lines in the plan to move an elevation</span>
+    <button class="btn" id="evSplatBtn" title="Save the scan itself as a splat file, as the elevations show it: hidden floaters left out, and only what is inside the crops if you choose">Save splat…</button>
     <button class="btn pri" id="evExportBtn" title="Choose a drawing scale and resolution, and save the four crops">Export…</button>
     <button class="btn" id="evDone" title="Back to the model (Esc)">Done</button>
   </div>
@@ -158,6 +159,13 @@
   <div class="f"><span>Save as</span><select id="evAs"><option value="png">Four PNG files</option><option value="zip">One ZIP file</option></select></div>
   <div id="evWarn"></div>
   <div class="row"><button class="btn pri" id="evGo">Export</button><button class="btn" id="evCancel">Cancel</button></div>
+</div>
+
+<div id="evSplat" class="card hidden">
+  <h3>Save the scan as a splat</h3>
+  <div class="f" title="Only what the elevations show: everything inside any of the four crops, in front of its cut and within Depth shown. The whole scan: everything, less the hidden floaters."><span>What to save</span><select id="evSplatWhat"><option value="crop">Only what the elevations show</option><option value="all">The whole scan</option></select></div>
+  <div id="evSplatNote"></div>
+  <div class="row"><button class="btn pri" id="evSplatGo">Save .spz</button><button class="btn" id="evSplatCancel">Cancel</button></div>
 </div>
 
 <!-- imported model -->
