@@ -40,6 +40,7 @@
     <g id="i-gear" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></g>
     <g id="i-render" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 16l.7 2 2 .7-2 .7-.7 2-.7-2-2-.7 2-.7z"/></g>
     <g id="i-pair" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M2.5 6h8v12h-8zM13.5 6h8v12h-8z"/><path d="M15.5 15l2-3 2 3z" fill="currentColor"/></g>
+    <g id="i-erase" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"><path d="M8.6 19.5l-5-5a1.5 1.5 0 0 1 0-2.1l8.3-8.3a1.5 1.5 0 0 1 2.1 0l6 6a1.5 1.5 0 0 1 0 2.1l-7.3 7.3z"/><path d="M7.7 8.3l8 8M8.6 19.5H21"/></g>
     <g id="i-clone" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"><path d="M9.5 3.5h5v5l3 3h-11l3-3z"/><path d="M5 14h14v3H5zM7 20.5h10"/></g>
     <g id="i-shot" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M3 8h4l2-3h6l2 3h4v12H3z"/><circle cx="12" cy="13.5" r="3.5"/></g>
   </defs>
@@ -140,6 +141,8 @@
     <button class="btn" id="evAlign" title="Opens the plan large: click two points along a wall in it and the views turn to face it square on">Align to a wall…</button>
     <span class="sep"></span>
     <button class="btn" id="evMove" title="While on, dragging in any view moves the spot all four look at (and turn about)">Move centre</button>
+    <button class="btn" id="evErase" title="While on, a click in any view deletes the Gaussian under the pointer (it is ringed first), and dragging rubs out one after another. Only what the view shows can be picked: behind its cut, within Depth shown. Ctrl+Z, or Undo, puts the last lot back.">Erase</button>
+    <button class="btn hidden" id="evEraseUndo" disabled title="Put back the Gaussians deleted by the last click or drag (Ctrl+Z)">Undo</button>
     <label title="How deep beyond each cut is drawn, in metres. Empty: everything. A few metres drops the distant background.">Depth shown <input id="evFar" type="number" min="0" step="1" placeholder="all"> m</label>
     <label title="Hide the scan's haze while the elevations are open: big soft splats (sky, blur) and strays hanging in mid-air, which smear across rooflines and upper windows when seen from the side. Nothing is removed from the scan.">Floaters <select id="evTidy"><option value="0">shown</option><option value="1">hide a few</option><option value="2">hide more</option><option value="3">hide most</option></select></label>
     <label title="Show the massing and imported models in the elevations"><input type="checkbox" id="evMass" checked> Massing and models</label>
@@ -161,6 +164,7 @@
   <div class="row"><button class="btn pri" id="evGo">Export</button><button class="btn" id="evCancel">Cancel</button></div>
 </div>
 
+<div id="eraseRing"></div>
 <div id="evSplat" class="card hidden">
   <h3>Save the scan as a splat</h3>
   <div class="f" id="evSplatWhatRow" title="Only what the elevations show: everything inside any of the four crops, in front of its cut and within Depth shown. The whole scan: everything, less the hidden floaters."><span>What to save</span><select id="evSplatWhat"><option value="crop">Only what the elevations show</option><option value="all">The whole scan</option></select></div>
@@ -274,6 +278,7 @@
   <button class="tool" id="bWiz" data-dock="scan" data-tip="Import wizard"><svg><use href="#i-wiz"/></svg></button>
   <button class="tool" data-mode="surface" data-tip="Pick surface"><svg><use href="#i-surface"/></svg><kbd>S</kbd></button>
   <button class="tool rm" data-mode="remove" data-dock="scan" data-tip="Remove: box out part of the scan, in as many boxes as it takes, then Process"><svg><use href="#i-remove"/></svg><kbd>R</kbd></button>
+  <button class="tool rm" data-mode="erase" data-dock="scan" data-tip="Erase: delete single Gaussians by hand. Click one, or drag to rub out one after another"><svg><use href="#i-erase"/></svg><kbd>X</kbd></button>
   <button class="tool" data-mode="bulge" data-dock="scan" data-tip="Bulge: push the scan's surface out (Shift: in)"><svg><use href="#i-bulge"/></svg><kbd>B</kbd></button>
   <button class="tool" data-mode="flatten" data-dock="scan" data-tip="Flatten: level out bumps in the scan's surface"><svg><use href="#i-flatten"/></svg><kbd>F</kbd></button>
   <button class="tool" data-mode="clone" data-dock="scan" data-tip="Clone brush: copy one part of the surface over another"><svg><use href="#i-clone"/></svg><kbd>C</kbd></button>
