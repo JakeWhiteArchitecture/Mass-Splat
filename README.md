@@ -116,7 +116,8 @@ Built by Jake White Architecture.
     see-through, or the 3D view's background. The resolution is written into the files, so they place at true
     scale. Files are named like `scan-elev1-1to100.png`, and pieces `scan-elev3-x03of10-1to100.png` (counted from
     the left, and `y1` is the top row).
-  - **Save splat…** (in the Elevations bar) saves the scan itself, as the elevations show it, to one `.spz` file.
+  - **Save splat…** (in the Elevations bar) saves the scan itself, as the elevations show it, to one `.spz` or
+    `.ply` file.
     Floaters that are hidden are left out. Choose **Only what the elevations show** to keep just the splats inside
     any of the four crops - in front of that view's cut, no deeper than Depth shown, within its dashed frame - which
     takes one building or one street out of a larger scan as a clean splat of its own; or **The whole scan**. The
@@ -125,9 +126,16 @@ Built by Jake White Architecture.
 - **Perspective / Parallel** (top bar, or `P`): switches between an ordinary perspective view and a parallel one
   (no perspective - things do not get smaller with distance), from the same viewpoint, and back again.
 - **Export .glb:** exports the massing for use in other 3D software.
-- **Save splat:** writes the scan as you have edited it to one `.spz` file - removed parts left out, healed
+- **Save splat:** writes the scan as you have edited it to one file - removed parts left out, healed
   patches, bulges, flattening and clone-brush strokes included. It is saved level, to scale and with the ground at
-  zero, so it opens the same way in other splat viewers. (`.spz` is the compact open format most viewers read.)
+  zero, so it opens the same way in other splat viewers. **Save as** chooses the format:
+  - `.spz` is compact, and most viewers read it.
+  - `.ply` is the plain, uncompressed format Gaussian-splat programs were first written round, and nearly all of
+    them read it (SuperSplat, Blender add-ons, Unreal and Unity plug-ins, training tools). Nothing is rounded off,
+    so it is several times the size: about 100 bytes a splat, or 250 with the fullest view-dependent colour - a
+    5-million-splat scan is over a gigabyte. The box says how big the file will be. It is written the usual way
+    up for a `.ply` (y pointing down), with the view-dependent colour turned to match; opened again here it goes
+    back exactly where it was.
 
 ---
 
@@ -186,8 +194,8 @@ It can also be hosted on GitHub Pages as it is: turn on Pages for the `main` bra
   in memory).
 - An exported elevation can only be as sharp as the scan. Blown up beyond what the scan holds - a scan made from a
   drone, exported at 1:50 and 300 dpi, say - the individual splats start to show as fine bristles.
-- A saved splat is always `.spz`. View-dependent colour is turned with the scan, but the format stores it coarsely,
-  so shading can differ very slightly from the original.
+- A saved `.spz` stores view-dependent colour coarsely, so shading can differ very slightly from the original. A
+  saved `.ply` keeps everything as it is, at several times the size.
 - Imported models: `.obj` and `.fbx` only. A browser can only read the files you hand it, so textures have to be
   picked together with the model; `.tif` and `.psd` textures are not read. FBX files do not say which way is up
   reliably: tick "Z is up in the file" if a model comes in on its side. The model files are not stored in the

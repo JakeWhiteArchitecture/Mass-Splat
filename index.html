@@ -54,7 +54,7 @@
   <button class="tb" id="bLoad" title="Open a splat"><svg><use href="#i-open"/></svg>Splat</button>
   <button class="tb" id="bOpen" title="Open a project"><svg><use href="#i-proj"/></svg>Open</button>
   <button class="tb" id="bSave" title="Save the project"><svg><use href="#i-save"/></svg>Save</button>
-  <button class="tb" id="bSplatOut" title="Save the scan as edited (removals, healing, bulges, clone brush) as one .spz file, level and to scale"><svg><use href="#i-save"/></svg>Save splat</button>
+  <button class="tb" id="bSplatOut" title="Save the scan as edited (removals, healing, bulges, clone brush) as one .spz or .ply file, level and to scale"><svg><use href="#i-save"/></svg>Save splat</button>
   <button class="tb" id="bGlb" title="Export the massing as .glb"><svg><use href="#i-cube"/></svg>Export .glb</button>
   <button class="tb" id="bModel" title="Import an OBJ or FBX model (pick it together with its .mtl and pictures), place it, and hide parts of it"><svg><use href="#i-cube"/></svg>Model</button>
   <button class="tb" id="bView" title="Switch between a perspective view and a parallel one (no perspective), from the same viewpoint (P)"><svg><use href="#i-cube"/></svg><span id="bViewText">Perspective</span></button>
@@ -163,7 +163,8 @@
 
 <div id="evSplat" class="card hidden">
   <h3>Save the scan as a splat</h3>
-  <div class="f" title="Only what the elevations show: everything inside any of the four crops, in front of its cut and within Depth shown. The whole scan: everything, less the hidden floaters."><span>What to save</span><select id="evSplatWhat"><option value="crop">Only what the elevations show</option><option value="all">The whole scan</option></select></div>
+  <div class="f" id="evSplatWhatRow" title="Only what the elevations show: everything inside any of the four crops, in front of its cut and within Depth shown. The whole scan: everything, less the hidden floaters."><span>What to save</span><select id="evSplatWhat"><option value="crop">Only what the elevations show</option><option value="all">The whole scan</option></select></div>
+  <div class="f" title=".spz is compact and opens in most splat viewers. .ply is the plain, uncompressed format nearly every splat program reads, and several times the size."><span>Save as</span><select id="evSplatAs"><option value="spz">.spz (compact)</option><option value="ply">.ply (standard, large)</option></select></div>
   <div id="evSplatNote"></div>
   <div class="row"><button class="btn pri" id="evSplatGo">Save .spz</button><button class="btn" id="evSplatCancel">Cancel</button></div>
 </div>

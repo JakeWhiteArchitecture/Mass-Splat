@@ -196,7 +196,9 @@ async function loadSplat(file) {
   splat.quaternion.copy(fileQuat);
   scene.add(splat);
   try { await splat.initialized; } catch (e) { $("splatInfo").textContent = "Could not read that file: " + e.message; busy(); return; }
-  wiz.flipped = false; wiz.auto = !pendingSplatState && standUp();
+  // (a .ply saved from here is already level and in place: it is left exactly as it is)
+  const own = /\.ply$/i.test(file.name) && new TextDecoder("latin1").decode(bytes.subarray(0, 120)).includes("comment MassSplat");
+  wiz.flipped = false; wiz.auto = !pendingSplatState && !own && standUp();
   try {
     if (!sshadow) sshadow = new SparkShadow({ renderer, light: sun, alphaThreshold: 0.35 });
     splat.castShadow = $("scanShadows").checked; splat.receiveShadow = true; sshadow.add(splat);
@@ -2236,7 +2238,7 @@ addEventListener("keydown", (e) => {
   const k = e.key.toLowerCase();
   if (keys.ctrl && k === "z") { e.preventDefault(); if (mode === "clone" && paint.strokes.length) { paint.strokes.pop(); rebuildPaint(); } else undo(); }
   else if (mode === "clone" && (k === "[" || k === "]")) cloneSize(k === "[" ? 0.8 : 1.25);
-  else if (k === "escape") { if (document.body.classList.contains("clean")) toggleClean(); else if (mode === "parts" || mode === "placeModel") { el.style.cursor = ""; setMode("select", true); } else setMode(mode); }
+  else if (k === "escape") { if (!$("evSplat").classList.contains("hidden")) $("evSplat").classList.add("hidden"); else if (document.body.classList.contains("clean")) toggleClean(); else if (mode === "parts" || mode === "placeModel") { el.style.cursor = ""; setMode("select", true); } else setMode(mode); }
   else if (k === "h") toggleClean();
   else if (k === "d") setMode("draw");
   else if (k === "r") setMode("remove");
@@ -3141,13 +3143,18 @@ function evSplatCount() {
   return { all, crop, floaters: evTidySaved.size };
 }
 function evSplatDialog() {
-  const n = evSplatCount(), crop = $("evSplatWhat").value === "crop", f = (v) => v.toLocaleString();
+  $("evSplatWhatRow").classList.toggle("hidden", !elev.on);   // (outside the elevations there are no crops: the whole scan)
+  const n = evSplatCount(), crop = elev.on && $("evSplatWhat").value === "crop", f = (v) => v.toLocaleString(), ply = $("evSplatAs").value === "ply";
+  const mb = (b) => (b >= 1073741824 ? (b / 1073741824).toFixed(1) + " GB" : Math.round(b / 1048576) + " MB");
   $("evSplatNote").textContent = (crop ? `${f(n.crop)} of ${f(n.all)} splats: those inside any of the four crops, in front of its cut${elev.far > 0 ? ` and no more than ${elev.far} m deep (Depth shown)` : ""}.` : `${f(n.all)} splats.`)
-    + (n.floaters ? ` The ${f(n.floaters)} floaters hidden now are left out.` : " Floaters are showing, so they are saved too.") + " Saved level and to scale, as one .spz file. The scan you have open is not changed.";
+    + (!elev.on ? " Removed parts are left out; healed patches and brush strokes are included." : n.floaters ? ` The ${f(n.floaters)} floaters hidden now are left out.` : " Floaters are showing, so they are saved too.")
+    + (ply ? ` Saved level and to scale as a .ply file, the plain format nearly every splat program reads: about ${mb((crop ? n.crop : n.all) * scanPlyPlan().stride * 4)}, several times the size of the .spz.` : " Saved level and to scale, as one compact .spz file.") + " The scan you have open is not changed.";
+  $("evSplatGo").textContent = ply ? "Save .ply" : "Save .spz";
   $("evSplatGo").disabled = !(crop ? n.crop : n.all);
 }
 async function evSaveSplat(crop, opts = {}) {
   if (!splat?.packedSplats?.packedArray) return null;
+  const ply = (opts.as ?? $("evSplatAs").value) === "ply"; crop = crop && elev.on;
   $("evSplat").classList.add("hidden"); elev.gen++;
   busy("Writing the scan…", true); job.last = performance.now();
   while (evBusy) await new Promise((r) => setTimeout(r, 30));
@@ -3162,18 +3169,15 @@ async function evSaveSplat(crop, opts = {}) {
         undo.push({ arr, idx, was, k });
       }
     }
-    const bytes = await scanBytes(), name = (splatName.replace(/\.[^.]+$/, "") || "scan") + (crop ? "-cropped.spz" : "-edited.spz");
+    const bytes = ply ? await scanPly() : await scanBytes(), name = (splatName.replace(/\.[^.]+$/, "") || "scan") + (crop ? "-cropped" : "-edited") + (ply ? ".ply" : ".spz");
     out = { name, bytes };
-    if (!opts.quiet) {
-      const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([bytes], { type: "application/octet-stream" })); a.download = name; a.click();
-      setTimeout(() => URL.revokeObjectURL(a.href), 60000);
-    }
+    if (!opts.quiet) { saveBytes(bytes, name, "application/octet-stream"); if (!elev.on) updateHud(`Saved ${name} (${((bytes.size ?? bytes.length) / 1048576).toFixed(1)} MB).`); }
   } catch (e) { console.warn("save scan failed", e); if (!opts.quiet) alert("Could not save the scan: " + e.message); }
   finally { for (const u of undo) for (let j = 0; j < u.k; j++) u.arr[u.idx[j] * 4] = u.was[j]; busy(); evPump(); }
   return out;
 }
 $("evSplatBtn").onclick = () => { $("evExport").classList.add("hidden"); $("evSplat").classList.remove("hidden"); evSplatDialog(); };
-$("evSplatWhat").onchange = evSplatDialog;
+$("evSplatWhat").onchange = evSplatDialog; $("evSplatAs").onchange = evSplatDialog;
 $("evSplatCancel").onclick = () => $("evSplat").classList.add("hidden");
 $("evSplatGo").onclick = () => evSaveSplat($("evSplatWhat").value === "crop");
 $("evCancel").onclick = () => $("evExport").classList.add("hidden");
@@ -3343,19 +3347,57 @@ async function scanBytesNow() {
   const out = await transcodeSpz({ inputs, maxSh: 3, opacityThreshold: 0.002 });
   return out.fileBytes;
 }
-$("bSplatOut").onclick = async () => {
-  if (!splat) { updateHud("Load a scan first."); return; }
-  busy("Writing the edited scan…", true); job.last = performance.now();
-  await new Promise((r) => setTimeout(r, 30));              // get the note on screen first
+// The same scan as a .ply file: the plain, uncompressed format that Gaussian-splat programs were first written round
+// and nearly all of them read. It is written the way trained scans come - y pointing down - so it opens the right way
+// up elsewhere (and here), with the view-dependent colour turned to match. Position, size, turn, opacity and colour
+// go in as plain numbers, 4 bytes each, which is why the file is several times the size of the .spz.
+function scanPlyPlan() {
+  const meshes = [splat, ...healMeshes.values(), paintMesh].filter((m) => m?.packedSplats?.numSplats && m.packedSplats.packedArray);
+  const levels = SH_LEVELS.filter((l, i) => SH_LEVELS.slice(0, i + 1).every((k) => splat.packedSplats.extra?.[k.name]));
+  const nsh = levels.reduce((a, l) => a + l.f(0, 0, 1).length, 0), stride = 17 + 3 * nsh;
+  let count = 0; for (const m of meshes) { const a = m.packedSplats.packedArray, n = m.packedSplats.numSplats; for (let i = 0; i < n; i++) if (a[i * 4] >>> 24) count++; }
+  return { meshes, levels, nsh, stride, count, bytes: count * stride * 4 };
+}
+async function scanPly() {
+  if (!splat?.packedSplats?.packedArray) throw new Error("Load a scan first.");
+  const held = job.hold; job.hold = true;
   try {
-    const bytes = await scanBytes();
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([bytes], { type: "application/octet-stream" }));
-    a.download = (splatName.replace(/\.[^.]+$/, "") || "scan") + "-edited.spz"; a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
-    updateHud(`Saved ${a.download} (${(bytes.length / 1048576).toFixed(1)} MB).`);
-  } catch (e) { console.warn("save scan failed", e); updateHud("Could not save the scan: " + e.message); }
-  busy();
+    const { meshes, levels, nsh, stride, count } = scanPlyPlan();
+    const props = ["x", "y", "z", "nx", "ny", "nz", "f_dc_0", "f_dc_1", "f_dc_2", ...Array.from({ length: 3 * nsh }, (_, i) => "f_rest_" + i), "opacity", "scale_0", "scale_1", "scale_2", "rot_0", "rot_1", "rot_2", "rot_3"];
+    const head = `ply\nformat binary_little_endian 1.0\ncomment MassSplat\nelement vertex ${count}\n` + props.map((q) => `property float ${q}\n`).join("") + "end_header\n";
+    const parts = [new Blob([head])], CH = 16384, flip = new THREE.Quaternion(1, 0, 0, 0);   // (half a turn about x: y up -> y down)
+    let buf = new Float32Array(CH * stride), k = 0;
+    const v = new THREE.Vector3(), qt = new THREE.Quaternion(), sv = new Float64Array(21);
+    for (const m of meshes) {
+      m.updateMatrixWorld(true);
+      const ps = m.packedSplats, arr = ps.packedArray, W = m.matrixWorld, size = m.getWorldScale(new THREE.Vector3()).x, Q = flip.clone().multiply(m.getWorldQuaternion(new THREE.Quaternion())), enc = ps.splatEncoding ?? {};
+      let at = 0; const sh = levels.map((l) => { const n = l.f(0, 0, 1).length, o = { l, n, at, src: ps.extra?.[l.name], D: shTurnMatrix(l, Q), unit: l.name === "sh1" ? (enc.sh1Max ?? 1) / 63 : l.name === "sh2" ? (enc.sh2Max ?? 1) / 127 : (enc.sh3Max ?? 1) / 31 }; at += n; return o; });
+      ps.forEachSplat((i, c, sc, q, op, col) => {
+        if (!(arr[i * 4] >>> 24)) return;                     // (removed, erased or a hidden floater)
+        const o = k * stride; v.copy(c).applyMatrix4(W); qt.copy(Q).multiply(q).normalize();
+        buf[o] = v.x; buf[o + 1] = -v.y; buf[o + 2] = -v.z;
+        buf[o + 6] = (col.r - 0.5) / 0.28209479; buf[o + 7] = (col.g - 0.5) / 0.28209479; buf[o + 8] = (col.b - 0.5) / 0.28209479;
+        for (const h of sh) {
+          if (!h.src) continue;                               // (a patch without it: left at nought)
+          const { words, bits } = h.l, base = i * words, top = (1 << (bits - 1)) - 1, mask = (1 << bits) - 1, full = 1 << bits;
+          for (let j = 0; j < h.n * 3; j++) { const b = j * bits, w = b >>> 5, off = b & 31; let x = h.src[base + w] >>> off; if (off + bits > 32) x |= h.src[base + w + 1] << (32 - off); x &= mask; sv[j] = x > top ? x - full : x; }
+          for (let j = 0; j < h.n; j++) { const row = h.D[j]; for (let ch = 0; ch < 3; ch++) { let t = 0; for (let n = 0; n < h.n; n++) t += row[n] * sv[n * 3 + ch]; buf[o + 9 + ch * nsh + h.at + j] = t * h.unit; } }
+        }
+        const p = o + 9 + 3 * nsh, a = Math.min(0.9999, Math.max(0.0001, op));
+        buf[p] = Math.log(a / (1 - a));
+        buf[p + 1] = Math.log(Math.max(1e-7, sc.x * size)); buf[p + 2] = Math.log(Math.max(1e-7, sc.y * size)); buf[p + 3] = Math.log(Math.max(1e-7, sc.z * size));
+        buf[p + 4] = qt.w; buf[p + 5] = qt.x; buf[p + 6] = qt.y; buf[p + 7] = qt.z;
+        if (++k === CH) { parts.push(new Blob([buf])); buf = new Float32Array(CH * stride); k = 0; }   // (handed over piece by piece, so it does not pile up in memory)
+      });
+      await new Promise((r) => setTimeout(r, 0));
+    }
+    if (k) parts.push(new Blob([buf.subarray(0, k * stride)]));
+    return new Blob(parts, { type: "application/octet-stream" });
+  } finally { job.hold = held; }
+}
+$("bSplatOut").onclick = () => {
+  if (!splat) { updateHud("Load a scan first."); return; }
+  $("evSplat").classList.remove("hidden"); evSplatDialog();
 };
 
 // ---------- Sun, ground shadow layer, site reflections ----------
@@ -3607,7 +3649,7 @@ $("wDone").onclick = wizClose;
 $("bWiz").onclick = () => (wiz.open && !$("wiz").classList.contains("hidden") ? wizClose() : wizGo(splat ? 1 : 0));
 
 // handle for scripting and tests in the browser console
-window.MassSplat = { THREE, get camera() { return camera; }, persp, ortho, setParallel, controls, scene, spark, speed, lod, perf: perfText, fullOnScreen, pickAt: (x, y) => { setRay({ clientX: x, clientY: y }); return pickSplat(); }, fitSurface, findUp, scanBytes, elev, evOpen, evClose, evExport, evPanels, evSizes, evMapFit, evLine, evScanBox, evWallBox, evStreet, evSaveSplat, evSplatCount, importModel, get models() { return models; }, modelGroup, shTurnMatrix, shTurned, SH_LEVELS, get splat() { return splat; }, get masses() { return masses; }, get voids() { return voids; }, healMeshes, processRemove, job, get removal() { return { waiting: waiting().length, voids: voids.length, cut: cutSaved.size, healed: healMeshes.size, faint: dimEdit.children.length, hiding: cutEdit.children.length }; }, get groundY() { return groundY; }, get poly() { return poly; }, writeSplat: (...a) => writeSplat(...a), get vcb() { return vcb; }, get level() { return level; }, get work() { return work; }, get wizStep() { return wiz.step; }, healNotes, paint, sampler: () => screenSampler(),
+window.MassSplat = { THREE, get camera() { return camera; }, persp, ortho, setParallel, controls, scene, spark, speed, lod, perf: perfText, fullOnScreen, pickAt: (x, y) => { setRay({ clientX: x, clientY: y }); return pickSplat(); }, fitSurface, findUp, scanBytes, elev, evOpen, evClose, evExport, evPanels, evSizes, evMapFit, evLine, evScanBox, evWallBox, evStreet, evSaveSplat, evSplatCount, scanPly, scanPlyPlan, SH_LEVELS, importModel, get models() { return models; }, modelGroup, shTurnMatrix, shTurned, SH_LEVELS, get splat() { return splat; }, get masses() { return masses; }, get voids() { return voids; }, healMeshes, processRemove, job, get removal() { return { waiting: waiting().length, voids: voids.length, cut: cutSaved.size, healed: healMeshes.size, faint: dimEdit.children.length, hiding: cutEdit.children.length }; }, get groundY() { return groundY; }, get poly() { return poly; }, writeSplat: (...a) => writeSplat(...a), get vcb() { return vcb; }, get level() { return level; }, get work() { return work; }, get wizStep() { return wiz.step; }, healNotes, paint, sampler: () => screenSampler(),
   addMass(m) { pushHistory(); const n = { roof: "flat", pitch: 40, ridge: "w", kind: "mass", ...m, id: nextId++ }; masses.push(n); rebuild(); return n.id; },
   setMat(id, mat) { const m = byId(id); if (m) { m.mat = mat; rebuild(); updatePrompt(); } }, MATS };
 wizGo(0);
