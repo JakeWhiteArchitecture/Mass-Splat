@@ -164,6 +164,24 @@ renderer.setAnimationLoop(frame);   // see "Speed" below
 // A long job (healing a hole, mostly) is done in short bursts with a pause between them, so the page never stops
 // answering and the browser never offers to stop the script. busy("text") shows a small note with a spinner;
 // busy("text", true) also keeps clicks and keys out until the job is done; busy() takes it away.
+// View-dependent colour, seen straight on. Spark works out each splat's view-dependent colour from the direction
+// between the camera and that splat. That is right for an ordinary view, but an elevation has no perspective: its
+// camera stands on the cut plane, often in the middle of the scene, so a tree well off to one side, or foliage high
+// above, would be coloured as if seen steeply from the side or from below - angles the capture rarely saw, where the
+// colour is guesswork (often far too pale). While shStraight.on, the colour is worked out from a point ten kilometres
+// back along the view instead, so every splat is coloured as seen straight on, the way the drawing shows it. Only the
+// colour changes: where and how the splats are drawn is left to the real camera.
+const shStraight = { on: false };
+{
+  const was = SplatMesh.prototype.update, m = new THREE.Matrix4(), back = new THREE.Vector3();
+  SplatMesh.prototype.update = function (o) {
+    if (shStraight.on && o?.viewToWorld) {
+      m.copy(o.viewToWorld); back.setFromMatrixColumn(m, 2).normalize().multiplyScalar(1e4);   // (the camera looks along its -z)
+      m.elements[12] += back.x; m.elements[13] += back.y; m.elements[14] += back.z; o = { ...o, viewToWorld: m };
+    }
+    return was.call(this, o);
+  };
+}
 const erase = { strokes: [], stroke: null, hit: null, cache: null, moved: 0, raf: 0, dirty: false, lodStale: false, pending: null };   // (see "Erase")
 const job = { on: false, block: false, hold: false, last: 0, longest: 0 };   // longest: the longest burst of the last heal, in ms
 function busy(text, block) {
@@ -2627,7 +2645,7 @@ EV.forEach((v, i) => {
 function evAim(i, l, r, b, t) {
   const n = evN(i);
   evCam.position.copy(elev.c).addScaledVector(n, elev.cut[i]); evCam.up.copy(UP); evCam.lookAt(evCam.position.clone().sub(n));
-  Object.assign(evCam, { left: l, right: r, bottom: b, top: t, near: 0.001, far: elev.far > 0 ? elev.far : 3000, zoom: 1 });
+  Object.assign(evCam, { left: l, right: r, bottom: b, top: t, near: 0.001, far: elev.far > 0 ? elev.far : 1e5, zoom: 1 });   // (empty: everything, however far)
   evCam.updateProjectionMatrix(); evCam.updateMatrixWorld(true);
 }
 // Draw the scene from the elevation camera at W x H on the main drawing surface, and keep at it until the splats are
@@ -2736,7 +2754,7 @@ function evOpen() {
   hide.forEach((o) => (o.visible = false)); massGroup.visible = modelGroup.visible = elev.mass;
   scene.background = new THREE.Color(0xffffff); spark.sortRadial = false;
   speed.exporting = true; syncCuts();                        // (no faint "waiting to be removed" zones in an elevation)
-  evTidy();
+  evTidy(); shStraight.on = true;
   evDirty.add("map"); evMapShow(elev.map.open, elev.map.big);
   evTouch();
 }
@@ -2767,7 +2785,7 @@ function evClose() {
   evAlignEnd(); $("evExport").classList.add("hidden"); $("evSplat").classList.add("hidden");
   elev.on = false; elev.gen++; evDirty.clear(); document.body.classList.remove("elev"); $("elev").classList.add("hidden"); $("bElev").classList.remove("on");
   elev.erase = false; eraseRing(null); eraseEnd();
-  evTidy();                                                  // (the floaters come back)
+  evTidy(); shStraight.on = false;                           // (the floaters come back, and the colour as seen from the camera)
   eraseSettle();
   for (const [o, v] of evKeep.vis) o.visible = v; scene.background = evKeep.bg; spark.sortRadial = evKeep.radial;
   speed.exporting = false; syncCuts();
@@ -2933,10 +2951,9 @@ function evStartInside(half, pw, ph) {
     elev.cut[i] = Math.max(0.5, ...corners.map((q) => q.dot(n))); elev.l[i] = Math.min(...along); elev.r[i] = Math.max(...along); wide = Math.max(wide, elev.r[i] - elev.l[i]);
   }
   elev.mpp = Math.max(wide / (pw * 0.86), (elev.top - elev.bot) / (ph * 0.6));
-  // how far to draw: through to the far side of the scan, so the trees behind are there as a backdrop, but not the
-  // haze and far-off background beyond it
-  const far = [[sb.x0, sb.z0], [sb.x0, sb.z1], [sb.x1, sb.z0], [sb.x1, sb.z1]].map(([x, z]) => new THREE.Vector3(x - elev.c.x, 0, z - elev.c.z));
-  elev.far = 0; for (let i = 0; i < 4; i++) { const n = evN(i); elev.far = Math.max(elev.far, Math.ceil(elev.cut[i] + Math.max(...far.map((q) => -q.dot(n))))); }
+  // Everything behind the cut is drawn, however far: a limit would cut away the trees and hedges that stand further
+  // back, and every gap between nearer things would show white instead of what is behind it.
+  elev.far = 0;
   return true;
 }
 // In a street the elevations start down the middle of it instead: turned to run with it, two of the views standing
@@ -2957,7 +2974,7 @@ function evStartStreet(pw, ph) {
     elev.cut[i] = across ? 0 : Math.round(st.len / 2 * 10) / 10;
     const w = across ? st.len : st.half + 3; elev.l[i] = -w; elev.r[i] = w; wide = Math.max(wide, 2 * w);
   }
-  elev.far = Math.ceil(st.half + 3); elev.planCut = 2.8; elev.tidy = 2;   // (and its haze hidden: a street scan is full of it)
+  elev.far = 0; elev.planCut = 2.8; elev.tidy = 2;          // (everything behind drawn, and its haze hidden: a street scan is full of it)
   elev.mpp = Math.max(wide / (pw * 0.86), (elev.top - elev.bot) / (ph * 0.6));
   elev.start = { street: st };
   return true;
@@ -3816,7 +3833,7 @@ $("wDone").onclick = wizClose;
 $("bWiz").onclick = () => (wiz.open && !$("wiz").classList.contains("hidden") ? wizClose() : wizGo(splat ? 1 : 0));
 
 // handle for scripting and tests in the browser console
-window.MassSplat = { THREE, get camera() { return camera; }, persp, ortho, setParallel, controls, scene, spark, speed, lod, perf: perfText, fullOnScreen, pickAt: (x, y) => { setRay({ clientX: x, clientY: y }); return pickSplat(); }, fitSurface, findUp, scanBytes, elev, evOpen, evClose, evExport, evPanels, evSizes, evMapFit, evLine, evScanBox, evWallBox, evStreet, evSaveSplat, evSplatCount, erase, erasePick, eraseUndo, eraseState, evEraseStep, scanPly, scanPlyPlan, SH_LEVELS, importModel, get models() { return models; }, modelGroup, shTurnMatrix, shTurned, SH_LEVELS, get splat() { return splat; }, get masses() { return masses; }, get voids() { return voids; }, healMeshes, processRemove, job, get removal() { return { waiting: waiting().length, voids: voids.length, cut: cutSaved.size, healed: healMeshes.size, faint: dimEdit.children.length, hiding: cutEdit.children.length }; }, get groundY() { return groundY; }, get poly() { return poly; }, writeSplat: (...a) => writeSplat(...a), get vcb() { return vcb; }, get level() { return level; }, get work() { return work; }, get wizStep() { return wiz.step; }, healNotes, paint, sampler: () => screenSampler(),
+window.MassSplat = { shStraight, evTouch, THREE, get camera() { return camera; }, persp, ortho, setParallel, controls, scene, spark, speed, lod, perf: perfText, fullOnScreen, pickAt: (x, y) => { setRay({ clientX: x, clientY: y }); return pickSplat(); }, fitSurface, findUp, scanBytes, elev, evOpen, evClose, evExport, evPanels, evSizes, evMapFit, evLine, evScanBox, evWallBox, evStreet, evSaveSplat, evSplatCount, erase, erasePick, eraseUndo, eraseState, evEraseStep, scanPly, scanPlyPlan, SH_LEVELS, importModel, get models() { return models; }, modelGroup, shTurnMatrix, shTurned, SH_LEVELS, get splat() { return splat; }, get masses() { return masses; }, get voids() { return voids; }, healMeshes, processRemove, job, get removal() { return { waiting: waiting().length, voids: voids.length, cut: cutSaved.size, healed: healMeshes.size, faint: dimEdit.children.length, hiding: cutEdit.children.length }; }, get groundY() { return groundY; }, get poly() { return poly; }, writeSplat: (...a) => writeSplat(...a), get vcb() { return vcb; }, get level() { return level; }, get work() { return work; }, get wizStep() { return wiz.step; }, healNotes, paint, sampler: () => screenSampler(),
   addMass(m) { pushHistory(); const n = { roof: "flat", pitch: 40, ridge: "w", kind: "mass", ...m, id: nextId++ }; masses.push(n); rebuild(); return n.id; },
   setMat(id, mat) { const m = byId(id); if (m) { m.mat = mat; rebuild(); updatePrompt(); } }, MATS };
 wizGo(0);
