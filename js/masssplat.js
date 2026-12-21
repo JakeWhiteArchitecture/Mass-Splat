@@ -182,6 +182,7 @@ const shStraight = { on: false };
     return was.call(this, o);
   };
 }
+const erase = { strokes: [], stroke: null, hit: null, cache: null, moved: 0, raf: 0, dirty: false, lodStale: false, pending: null };   // (see "Erase")
 const job = { on: false, block: false, hold: false, last: 0, longest: 0 };   // longest: the longest burst of the last heal, in ms
 function busy(text, block) {
   job.on = !!text; job.block = !!text && !!block;
@@ -201,7 +202,7 @@ async function breathe(text) {
 // ---------- Splat ----------
 let splat = null, splatName = "";
 async function loadSplat(file) {
-  if (splat) { sshadow?.remove(splat); scene.remove(splat); splat.dispose?.(); splat = null; cutSaved.clear(); dropHeals(); }
+  if (splat) { sshadow?.remove(splat); scene.remove(splat); splat.dispose?.(); splat = null; cutSaved.clear(); dropHeals(); erase.strokes = []; erase.stroke = erase.hit = erase.cache = null; erase.lodStale = false; eraseRing(null); }
   clearTimeout(lod.timer); lod.job++; lod.state = "none"; lod.wanted = false; speed.q = 1; speed.rest = speed.moveMs = 0;
   $("splatInfo").textContent = "Loading " + file.name + "…"; busy("Opening " + file.name + "…");
   const bytes = new Uint8Array(await file.arrayBuffer());
@@ -229,6 +230,7 @@ async function loadSplat(file) {
   else { frameSplat(); wizGo(1); }
   busy();
   syncVoids(true);   // anything already removed in an opened project is removed from this scan too
+  eraseApplyPending();   // and anything erased by hand
 }
 // Stand the scan on its own ground (see findUp). Turns it the least it can from the file type's usual way up, so a
 // scan that was already right barely moves. False, and nothing changed, when no ground could be made out.
@@ -1498,7 +1500,7 @@ function setOpacity(op) {
 }
 $("opacity").oninput = (e) => setOpacity(+e.target.value);
 $("bGhost").onclick = () => setOpacity(matMass.opacity < 0.99 ? 1 : 0.4);
-$("bUndo").onclick = () => undo();
+$("bUndo").onclick = () => (mode === "erase" ? eraseUndo() : undo());
 
 // ---------- Modes and pointer ----------
 let mode = "select", drawPts = [], preview = null, drag = null, measurePts = [], levelPts = [];
@@ -1515,6 +1517,7 @@ function setMode(m, keepDock) {
   } if (bulgeRing) bulgeRing.visible = false;
   $("calMeasured").textContent = "–";
   brushRing.visible = false; srcMark.visible = m === "clone" && !!paint.src; partGlow.visible = false;
+  document.body.classList.toggle("erasing", m === "erase"); if (m !== "erase") { eraseRing(null); if (eraseEnd()) controls.enabled = true; if (!elev.on) eraseSettle(); }
   document.querySelectorAll("[data-mode]").forEach((b) => b.classList.toggle("on", b.dataset.mode === m));
   const mb = document.querySelector(`.tool[data-mode="${m}"]`);
   if (!keepDock && mb?.dataset.dock && mb.dataset.dock !== document.body.dataset.dock) setDock(mb.dataset.dock, true);
@@ -1553,6 +1556,7 @@ function updateHud(extra = "") {
   if (isDraw() && work.kind === "v") h = hints.drawV;
   if (mode === "clone") h = (paint.src ? "Paint to clone · Alt+click sets a new source" : "Click the area to copy from (Alt+click later to change it)") + ` · brush ${paint.r.toFixed(2)} m, [ ] to resize · Ctrl+Z undoes a stroke`;
   if (mode === "bulge" || mode === "flatten") h = "";
+  if (mode === "erase") { const n = eraseCount(); h = "Click a Gaussian to delete it · drag to rub out one after another" + (n ? ` · ${n.toLocaleString()} deleted, Ctrl+Z puts the last lot back` : ""); }
   if (mode === "line" && poly) h = poly.phase === "height" ? "Height: move up, or type it (mm) and press Enter; click to finish" : `Click the next corner, or type a length (mm) and Enter · Shift locks the direction · ${poly.pts.length >= 3 ? "click the first corner or press Enter to close" : ""}`;
   else if (mode === "line") h = lineA ? "Click a second point on the same face: the line runs parallel to an edge and splits the mass there" : "Line: click on the ground to start a footprint, or on a face of a mass to split it";
   if (Array.isArray(h)) h = h[isDraw() ? drawPts.length : mode === "level3" ? levelPts.length : measurePts.length] ?? "";
@@ -1563,6 +1567,7 @@ const el = renderer.domElement;
 el.addEventListener("pointerdown", (e) => {
   if (e.button !== 0) return;
   setRay(e);
+  if (mode === "erase") return eraseDown(e);
   if (mode === "clone") return cloneDown(e);
   if (mode === "select") {
     const hit = pickMass();
@@ -1607,6 +1612,7 @@ el.addEventListener("pointerdown", (e) => {
 el.addEventListener("pointermove", (e) => {
   setRay(e);
   if (mode === "parts") return partsHover();
+  if (mode === "erase") return eraseMove(e);
   if (mode === "clone") return cloneMove();
   if (drag) {
     const m = drag.m;
@@ -1667,6 +1673,7 @@ el.addEventListener("pointermove", (e) => {
 });
 el.addEventListener("pointerup", (e) => {
   if (mode === "clone" && cloneUp(e)) return;
+  if (mode === "erase" && eraseUp(e)) return;
   if (drag) { drag = null; controls.enabled = true; el.releasePointerCapture(e.pointerId); updateHud(); }
 });
 // clicks (not drags) for the click-driven modes
@@ -2111,6 +2118,7 @@ function bulgeClick(dent) {
   updateHud(`· ${dent ? "dent" : "bulge"}: ${idx.length.toLocaleString()} splats moved and turned${fill.length ? `, ${(fill.length / 14).toLocaleString()} added up the sides` : ""} (${secs} s)`);
 }
 function afterBulge() {
+  erase.moved++;
   splat.packedSplats.needsUpdate = true; splat.updateVersion?.(); sshadow?.invalidate(); scanEdited();
   if (bulgeMesh) { scene.remove(bulgeMesh); bulgeMesh.dispose?.(); bulgeMesh = null; }
   const total = bulge.strokes.reduce((a, s) => a + s.fill.length / 14, 0);
@@ -2254,12 +2262,13 @@ addEventListener("keydown", (e) => {
   if ((mode === "bulge" || mode === "flatten") && (e.key === "[" || e.key === "]")) { setBulgeR(bulge.r * (e.key === "[" ? 0.8 : 1.25)); return; }
   if ((mode === "bulge" || mode === "flatten") && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); bulgeUndo(); return; }
   const k = e.key.toLowerCase();
-  if (keys.ctrl && k === "z") { e.preventDefault(); if (mode === "clone" && paint.strokes.length) { paint.strokes.pop(); rebuildPaint(); } else undo(); }
+  if (keys.ctrl && k === "z") { e.preventDefault(); if (mode === "clone" && paint.strokes.length) { paint.strokes.pop(); rebuildPaint(); } else if (mode === "erase") eraseUndo(); else undo(); }
   else if (mode === "clone" && (k === "[" || k === "]")) cloneSize(k === "[" ? 0.8 : 1.25);
   else if (k === "escape") { if (!$("evSplat").classList.contains("hidden")) $("evSplat").classList.add("hidden"); else if (document.body.classList.contains("clean")) toggleClean(); else if (mode === "parts" || mode === "placeModel") { el.style.cursor = ""; setMode("select", true); } else setMode(mode); }
   else if (k === "h") toggleClean();
   else if (k === "d") setMode("draw");
   else if (k === "r") setMode("remove");
+  else if (k === "x") setMode("erase");
   else if (k === "m") setMode("measure");
   else if (k === "c" && !keys.ctrl) setMode("clone");
   else if (k === "g") $("bWorkGround").click();
@@ -2348,7 +2357,7 @@ function applySplatState(s) {
   splat.position.fromArray(s.position); splat.quaternion.fromArray(s.quaternion); splat.scale.setScalar(s.scale);
 }
 $("bSave").onclick = () => {
-  const data = { app: "MassSplat", version: 1, level, groundY, splat: splatState(), masses, voids, nextId, paint: paint.strokes, models: models.map(modelState), elevations: evState(),
+  const data = { app: "MassSplat", version: 1, level, groundY, splat: splatState(), masses, voids, nextId, paint: paint.strokes, erased: eraseState(), models: models.map(modelState), elevations: evState(),
     camera: { position: camera.position.toArray(), target: controls.target.toArray(), fov: persp.fov, parallel: camera === ortho } };
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 1)], { type: "application/json" }));
@@ -2359,6 +2368,7 @@ $("projFile").onchange = (e) => e.target.files[0] && openProject(e.target.files[
 async function openProject(file) {
   const d = JSON.parse(await file.text());
   paint.strokes = d.paint || []; rebuildPaint();
+  eraseRestoreAll(); erase.pending = d.erased || null; eraseApplyPending();
   evApply(d.elevations);
   pendingModels = d.models || []; for (const m of models) applyModelState(m);
   if (pendingModels.some((pm) => !models.some((m) => m.name === pm.name))) setTimeout(() => updateHud("This project used " + pendingModels.map((pm) => pm.name).join(", ") + ": import it again (Model) and it goes back where it was."), 600);
@@ -2599,7 +2609,9 @@ EV.forEach((v, i) => {
   const p = { box, canvas: box.querySelector("canvas"), crop: box.querySelector(".evCrop"), dim: box.querySelector(".evDim"), cutIn: box.querySelector(".evCut input"), tiles: box.querySelector(".evTiles"), split: box.querySelector(".evSplit"), shot: null };
   p.ctx = p.canvas.getContext("2d"); evPanels.push(p);
   box.addEventListener("pointerenter", () => (elev.hover = i));
-  box.addEventListener("wheel", (e) => { e.preventDefault(); elev.mpp = Math.min(2, Math.max(0.0005, elev.mpp * Math.pow(1.0015, e.deltaY))); evTouch(); }, { passive: false });
+  box.addEventListener("pointermove", (e) => { if (elev.erase) evEraseMove(i, e); });
+  box.addEventListener("pointerleave", () => { if (elev.erase && !erase.stroke) eraseRing(null); });
+  box.addEventListener("wheel", (e) => { e.preventDefault(); if (elev.erase) eraseRing(null); elev.mpp = Math.min(2, Math.max(0.0005, elev.mpp * Math.pow(1.0015, e.deltaY))); evTouch(); }, { passive: false });
   // the crop frame's edges
   p.crop.addEventListener("pointerdown", (e) => {
     const edge = e.target.tagName === "I" ? e.target.className : ""; if (!edge) return;
@@ -2615,6 +2627,7 @@ EV.forEach((v, i) => {
   });
   // "Move centre": drag the picture under the frame
   box.addEventListener("pointerdown", (e) => {
+    if (elev.erase && e.button === 0 && !e.target.closest(".evCut, .evSplit")) return evEraseDown(i, e);
     if (!elev.move || e.button !== 0 || e.target.closest(".evCut, .evSplit")) return;
     box.setPointerCapture(e.pointerId); let last = [e.clientX, e.clientY];
     const move = (ev) => { elev.c.addScaledVector(evRight(i), -(ev.clientX - last[0]) * elev.mpp); elev.c.y += (ev.clientY - last[1]) * elev.mpp; last = [ev.clientX, ev.clientY]; evTouch(); };
@@ -2667,7 +2680,7 @@ function evLayout() {
     const nx = elev.sx[i], ny = elev.sy[i];
     p.dim.textContent = `${(elev.r[i] - elev.l[i]).toFixed(2)} × ${(elev.top - elev.bot).toFixed(2)} m` + (nx * ny > 1 ? ` · ${nx * ny} pieces` : "");
     if (document.activeElement !== p.cutIn) p.cutIn.value = +elev.cut[i].toFixed(2);
-    p.box.classList.toggle("moving", elev.move);
+    p.box.classList.toggle("moving", elev.move); p.box.classList.toggle("erasing", elev.erase);
     let lines = ""; for (let k = 1; k < nx; k++) lines += `<b class="v" style="left:${k / nx * 100}%"></b>`; for (let k = 1; k < ny; k++) lines += `<b class="h" style="top:${k / ny * 100}%"></b>`;
     if (p.tiles.dataset.sig !== nx + "x" + ny) { p.tiles.dataset.sig = nx + "x" + ny; p.tiles.innerHTML = lines; }
     for (const [a, n] of [["x", nx], ["y", ny]]) {
@@ -2677,7 +2690,10 @@ function evLayout() {
   });
   evMapMarks(); if (!$("evExport").classList.contains("hidden")) evDialog();
   $("evTwist").textContent = `${elev.twist > 0 ? "+" : ""}${+elev.twist.toFixed(1)}°`;
-  $("evMove").classList.toggle("on", elev.move);
+  $("evMove").classList.toggle("on", elev.move); $("evErase").classList.toggle("on", elev.erase);
+  // (Undo is there for as long as Erase is on, so the bar does not grow - and the views shift - in the middle of a drag)
+  const gone = eraseCount(); $("evEraseUndo").classList.toggle("hidden", !elev.erase); $("evEraseUndo").disabled = !gone;
+  $("evHint").textContent = elev.erase ? (gone ? `${gone.toLocaleString()} deleted · ` : "") + "Erase: click a Gaussian to delete it · drag to rub out one after another · Ctrl+Z puts the last lot back" : evHintText;
   if (document.activeElement !== $("evFar")) $("evFar").value = elev.far > 0 ? elev.far : "";
   $("evMass").checked = elev.mass; $("evTidy").value = elev.tidy;
 }
@@ -2768,21 +2784,28 @@ function evClose() {
   if (!elev.on) return;
   evAlignEnd(); $("evExport").classList.add("hidden"); $("evSplat").classList.add("hidden");
   elev.on = false; elev.gen++; evDirty.clear(); document.body.classList.remove("elev"); $("elev").classList.add("hidden"); $("bElev").classList.remove("on");
+  elev.erase = false; eraseRing(null); eraseEnd();
   evTidy(); shStraight.on = false;                           // (the floaters come back, and the colour as seen from the camera)
+  eraseSettle();
   for (const [o, v] of evKeep.vis) o.visible = v; scene.background = evKeep.bg; spark.sortRadial = evKeep.radial;
   speed.exporting = false; syncCuts();
   renderer.setPixelRatio(fullPR); speed.pr = fullPR; resize(); spark.sortedCenter.set(1e9, 1e9, 1e9);
 }
 const evTurn = (deg) => { elev.twist = ((elev.twist + deg + 180) % 360 + 360) % 360 - 180; evTouch(); if (elev.map.open && elev.map.mpp) evMapDirty(); evMapSee(); };   // (the plan turns with the views)
 function evKey(e) {
-  if (e.key === "Escape") { if (elev.map.align) evAlignEnd(); else if (!$("evExport").classList.contains("hidden")) $("evExport").classList.add("hidden"); else if (!$("evSplat").classList.contains("hidden")) $("evSplat").classList.add("hidden"); else evClose(); }
+  if (elev.erase && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") eraseUndo();
+  else if (e.key === "Escape") { if (elev.erase && $("evExport").classList.contains("hidden") && $("evSplat").classList.contains("hidden") && !elev.map.align) evEraseSet(false); else if (elev.map.align) evAlignEnd(); else if (!$("evExport").classList.contains("hidden")) $("evExport").classList.add("hidden"); else if (!$("evSplat").classList.contains("hidden")) $("evSplat").classList.add("hidden"); else evClose(); }
   else if (e.key === "ArrowLeft") evTurn(+$("evStep").value); else if (e.key === "ArrowRight") evTurn(-$("evStep").value);
   else return; e.preventDefault();
 }
 $("bElev").onclick = () => (elev.on ? evClose() : evOpen());
 $("evDone").onclick = evClose;
 $("evL").onclick = () => evTurn(+$("evStep").value); $("evR").onclick = () => evTurn(-$("evStep").value);
-$("evMove").onclick = () => { elev.move = !elev.move; evLayout(); };
+const evHintText = $("evHint").textContent;
+$("evMove").onclick = () => { if (elev.erase) evEraseSet(false); elev.move = !elev.move; evLayout(); };
+const evEraseSet = (on) => { const h = $("evGrid").clientHeight; elev.erase = on; if (on) elev.move = false; eraseRing(null); evLayout(); if ($("evGrid").clientHeight !== h) evTouch(); };   // (if the bar took another line, the views are a different size)
+$("evErase").onclick = () => evEraseSet(!elev.erase);
+$("evEraseUndo").onclick = () => eraseUndo();
 $("evFar").onchange = (e) => { elev.far = Math.max(0, +e.target.value || 0); evTouch(); };
 $("evTidy").onchange = (e) => { elev.tidy = +e.target.value; evTidy(); evDirty.add("map"); evTouch(); };
 $("evMass").onchange = (e) => { elev.mass = e.target.checked; massGroup.visible = modelGroup.visible = elev.mass; evDirty.add("map"); evTouch(); };
@@ -3164,7 +3187,7 @@ function evSplatDialog() {
   const n = evSplatCount(), crop = elev.on && $("evSplatWhat").value === "crop", f = (v) => v.toLocaleString(), ply = $("evSplatAs").value === "ply";
   const mb = (b) => (b >= 1073741824 ? (b / 1073741824).toFixed(1) + " GB" : Math.round(b / 1048576) + " MB");
   $("evSplatNote").textContent = (crop ? `${f(n.crop)} of ${f(n.all)} splats: those inside any of the four crops, in front of its cut${elev.far > 0 ? ` and no more than ${elev.far} m deep (Depth shown)` : ""}.` : `${f(n.all)} splats.`)
-    + (!elev.on ? " Removed parts are left out; healed patches and brush strokes are included." : n.floaters ? ` The ${f(n.floaters)} floaters hidden now are left out.` : " Floaters are showing, so they are saved too.")
+    + (!elev.on ? " Removed and erased parts are left out; healed patches and brush strokes are included." : n.floaters ? ` The ${f(n.floaters)} floaters hidden now are left out.` : " Floaters are showing, so they are saved too.")
     + (ply ? ` Saved level and to scale as a .ply file, the plain format nearly every splat program reads: about ${mb((crop ? n.crop : n.all) * scanPlyPlan().stride * 4)}, several times the size of the .spz.` : " Saved level and to scale, as one compact .spz file.") + " The scan you have open is not changed.";
   $("evSplatGo").textContent = ply ? "Save .ply" : "Save .spz";
   $("evSplatGo").disabled = !(crop ? n.crop : n.all);
@@ -3544,6 +3567,150 @@ function cloneUp(e) {
 }
 function cloneSize(f) { paint.r = THREE.MathUtils.clamp(paint.r * f, 0.01, 3); brushRing.scale.setScalar(paint.r); updateHud(); }
 
+// ---------- Erase ----------
+// Deleting Gaussians one at a time, by hand: for the strays no rule catches. The one under the pointer is ringed; a
+// click deletes it, and dragging rubs out one after another. It works in the 3D view (the Erase tool) and in the
+// Elevations (the Erase button there), on the scan itself - not on healed patches or clone-brush strokes.
+// "Under the pointer" is worked out from the scan's own numbers, not the picture: every Gaussian the pointer's line
+// of sight passes through is weighed by how solid it is just there (its opacity, falling off from its middle), and
+// the nearest one that is plainly visible is taken; if none is, the one that shows most. A deleted Gaussian is made
+// fully transparent in the scan's data, as removed parts are, so it casts no shadow and is left out of anything
+// saved. Each click or drag can be undone, and the list is kept in the project file.
+function eraseCache() {                                     // where every Gaussian is, and how far it reaches
+  const ps = splat.packedSplats; splat.updateMatrixWorld(true);
+  const key = ps.numSplats + ":" + erase.moved + ":" + splat.matrixWorld.elements.map((x) => x.toFixed(6)).join();
+  if (erase.cache?.key === key) return erase.cache;
+  const n = ps.numSplats, P = new Float32Array(n * 3), R = new Float32Array(n), W = splat.matrixWorld, size = splat.getWorldScale(new THREE.Vector3()).x, v = new THREE.Vector3();
+  ps.forEachSplat((i, c, sc) => { v.copy(c).applyMatrix4(W); P[i * 3] = v.x; P[i * 3 + 1] = v.y; P[i * 3 + 2] = v.z; R[i] = Math.max(sc.x, sc.y, sc.z) * size; });
+  return (erase.cache = { key, P, R, size, q: splat.getWorldQuaternion(new THREE.Quaternion()) });
+}
+// The Gaussian a line of sight lands on: from o along d, between t0 and t1 metres along it. rho0 + rhoK x distance
+// is the ground a pixel or so covers there, so that a Gaussian smaller than a pixel can still be pointed at.
+function erasePick(o, d, t0, t1, rho0, rhoK) {
+  if (!splat?.packedSplats?.packedArray) return null;
+  const { P, R, size, q: mq } = eraseCache(), ps = splat.packedSplats, arr = ps.packedArray, n = ps.numSplats;
+  const ox = o.x, oy = o.y, oz = o.z, dx = d.x, dy = d.y, dz = d.z, near = [];
+  for (let i = 0, j = 0; i < n; i++, j += 3) {              // quickly: those whose reach the line passes within
+    const vx = P[j] - ox, vy = P[j + 1] - oy, vz = P[j + 2] - oz, t = vx * dx + vy * dy + vz * dz;
+    if (t < t0 || t > t1) continue;
+    const reach = 3 * (R[i] + rho0 + rhoK * t), p2 = vx * vx + vy * vy + vz * vz - t * t;
+    if (p2 > reach * reach || !(arr[i * 4] >>> 24)) continue;
+    near.push(i);
+  }
+  const hits = [], a = new THREE.Vector3(), b = new THREE.Vector3(), q = new THREE.Quaternion(), qi = new THREE.Quaternion();
+  for (const i of near) {                                    // properly: how solid each is where the line passes it
+    const g = ps.getSplat(i), c = new THREE.Vector3(P[i * 3], P[i * 3 + 1], P[i * 3 + 2]);
+    q.copy(mq).multiply(g.quaternion).normalize(); qi.copy(q).invert();
+    a.copy(o).sub(c); const rho = rho0 + rhoK * -a.dot(d), sx = Math.hypot(g.scales.x * size, rho), sy = Math.hypot(g.scales.y * size, rho), sz = Math.hypot(g.scales.z * size, rho);
+    a.applyQuaternion(qi); b.copy(d).applyQuaternion(qi); a.x /= sx; a.y /= sy; a.z /= sz; b.x /= sx; b.y /= sy; b.z /= sz;
+    const bb = b.dot(b), ab = a.dot(b), w = g.opacity * Math.exp(-(a.dot(a) - ab * ab / bb) / 2);
+    if (w >= 0.02) hits.push({ i, w, t: -ab / bb, c, q: q.clone(), s: [g.scales.x * size, g.scales.y * size, g.scales.z * size] });
+  }
+  if (!hits.length) return null;
+  hits.sort((p, r) => p.t - r.t);
+  const front = hits.find((h) => h.w >= 0.15); if (front) return front;
+  let best = null, top = 0, through = 1; for (const h of hits) { const share = h.w * through; if (share > top) { top = share; best = h; } through *= 1 - h.w; }
+  return best;
+}
+// A Gaussian's outline as seen: its three axes (at two widths) carried to the screen make an ellipse.
+function eraseEllipse(hit, toScreen) {
+  const c = toScreen(hit.c), ax = new THREE.Vector3(); let xx = 0, xy = 0, yy = 0;
+  for (let k = 0; k < 3; k++) { ax.set(k === 0 ? 1 : 0, k === 1 ? 1 : 0, k === 2 ? 1 : 0).applyQuaternion(hit.q).multiplyScalar(2 * hit.s[k]).add(hit.c); const p = toScreen(ax), ux = p[0] - c[0], uy = p[1] - c[1]; xx += ux * ux; xy += ux * uy; yy += uy * uy; }
+  const half = (xx + yy) / 2, disc = Math.sqrt(Math.max(0, half * half - (xx * yy - xy * xy)));
+  return { x: c[0], y: c[1], a: Math.sqrt(half + disc), b: Math.sqrt(Math.max(0, half - disc)), ang: 0.5 * Math.atan2(2 * xy, xx - yy) };
+}
+function eraseRing(hit, toScreen) {
+  const ring = $("eraseRing"); if (!hit || !toScreen) { ring.style.display = "none"; return; }
+  const e = eraseEllipse(hit, toScreen), a = Math.max(5, e.a), b = Math.max(5, e.b);   // (never too small to see)
+  if (!isFinite(e.x + e.y + a + b)) { ring.style.display = "none"; return; }
+  Object.assign(ring.style, { display: "block", left: e.x - a + "px", top: e.y - b + "px", width: 2 * a + "px", height: 2 * b + "px", transform: `rotate(${e.ang}rad)` });
+}
+const eraseCount = () => erase.strokes.reduce((a, s) => a + s.idx.length, 0) + (erase.stroke?.idx.length ?? 0);
+function eraseOne(hit) {                                     // true if it went
+  const arr = splat.packedSplats.packedArray, st = erase.stroke; if (!st || !(arr[hit.i * 4] >>> 24)) return false;
+  st.idx.push(hit.i); st.was.push(arr[hit.i * 4]); arr[hit.i * 4] &= 0x00ffffff; erase.dirty = true; return true;
+}
+// Get the change on screen. The thinned-out copy (see "Speed") no longer matches, so the whole scan is drawn; a new
+// copy is only built once the erasing is over (eraseSettle), not after every click.
+function eraseShow() {
+  if (!erase.dirty || !splat) return; erase.dirty = false;
+  const ps = splat.packedSplats; ps.needsUpdate = true; splat.updateVersion?.(); sshadow?.invalidate();
+  scanEdited(); clearTimeout(lod.timer); erase.lodStale = true;
+  if (elev.on) { evDirty.add("map"); evTouch(); } else updateHud();
+}
+function eraseSettle() { if (erase.lodStale) { erase.lodStale = false; scanEdited(); } }
+function eraseEnd() {                                        // the click or drag is over: it becomes one step to undo
+  const st = erase.stroke; if (!st) return false; erase.stroke = null;
+  if (st.idx.length) erase.strokes.push({ idx: Uint32Array.from(st.idx), was: Uint32Array.from(st.was) });
+  return true;
+}
+function eraseBack(st) {                                     // (a part removed with a box since then stays removed, but gets its own value back)
+  const arr = splat.packedSplats.packedArray;
+  for (let j = st.idx.length - 1; j >= 0; j--) { const i = st.idx[j]; if (cutSaved.has(i)) cutSaved.set(i, st.was[j]); else arr[i * 4] = st.was[j]; }
+  erase.dirty = true;
+}
+function eraseUndo() {
+  eraseEnd(); const st = erase.strokes.pop(); if (!st || !splat) { if (!elev.on) updateHud("· nothing to undo"); return false; }
+  eraseBack(st); eraseRing(null); eraseShow(); if (elev.on) evLayout();
+  return true;
+}
+function eraseRestoreAll() { eraseEnd(); if (!splat?.packedSplats?.packedArray) { erase.strokes = []; return; } while (erase.strokes.length) eraseBack(erase.strokes.pop()); eraseShow(); }
+// In the project file: which Gaussians, by their number in the scan file, and how many the file held (they only mean
+// anything for that same file).
+function eraseState() {
+  if (!splat?.packedSplats || !erase.strokes.length) return undefined;
+  const idx = []; for (const st of erase.strokes) for (const i of st.idx) idx.push(i);
+  return { of: splat.packedSplats.numSplats, idx };
+}
+function eraseApplyPending() {
+  const d = erase.pending; if (!d || !splat?.packedSplats?.packedArray) return;
+  erase.pending = null;
+  if (d.of !== splat.packedSplats.numSplats) { setTimeout(() => updateHud("· the Gaussians erased in this project belong to a different scan file, so they are left alone here"), 800); return; }
+  const arr = splat.packedSplats.packedArray, st = { idx: [], was: [] };
+  for (const i of d.idx) {
+    const boxed = cutSaved.has(i), w = boxed ? cutSaved.get(i) : arr[i * 4]; if (!(i >= 0 && i < d.of) || !(w >>> 24)) continue;
+    st.idx.push(i); st.was.push(w); if (boxed) cutSaved.set(i, w & 0x00ffffff); else arr[i * 4] = w & 0x00ffffff;
+  }
+  if (st.idx.length) { erase.strokes.push({ idx: Uint32Array.from(st.idx), was: Uint32Array.from(st.was) }); erase.dirty = true; eraseShow(); }
+}
+// In the 3D view.
+const eraseScreen = (P) => { const r = renderer.domElement.getBoundingClientRect(), v = P.clone().project(camera); return [r.left + (v.x + 1) / 2 * r.width, r.top + (1 - v.y) / 2 * r.height]; };
+function eraseStep() {
+  const h = renderer.domElement.clientHeight || 1, o = ray.ray.origin, d = ray.ray.direction;
+  erase.hit = camera === ortho ? erasePick(o, d, 0, Infinity, (ortho.top - ortho.bottom) / ortho.zoom / h * 1.5, 0)
+    : erasePick(o, d, persp.near, Infinity, 0, 2 * Math.tan(THREE.MathUtils.degToRad(persp.fov) / 2) / h * 1.5);
+  eraseRing(erase.hit, eraseScreen);
+  if (erase.stroke && erase.hit && eraseOne(erase.hit)) eraseShow();
+}
+function eraseDown(e) { if (!splat) return; controls.enabled = false; el.setPointerCapture(e.pointerId); erase.stroke = { idx: [], was: [] }; eraseStep(); }
+function eraseMove(e) {
+  if (e.buttons && !erase.stroke) { eraseRing(null); return; }   // (turning or sliding the view with another button: nothing to point at)
+  if (!splat || erase.raf) return; erase.raf = requestAnimationFrame(() => { erase.raf = 0; if (mode === "erase" && !elev.on) eraseStep(); });
+}
+function eraseUp(e) { if (!eraseEnd()) return false; controls.enabled = true; try { el.releasePointerCapture(e.pointerId); } catch (err) { /* already let go */ } updateHud(); return true; }
+el.addEventListener("wheel", () => { if (mode === "erase") eraseRing(null); }, { passive: true });
+el.addEventListener("pointerleave", () => { if (mode === "erase" && !erase.stroke) eraseRing(null); });
+// In an elevation: straight in from the cut, as far as Depth shown.
+function evEraseStep(i, x, y) {
+  const p = evPanels[i], r = p.box.getBoundingClientRect(), n = evN(i), R = evRight(i);
+  const o = elev.c.clone().addScaledVector(n, elev.cut[i]).addScaledVector(R, (x - r.left - r.width / 2) * elev.mpp); o.y += (r.height / 2 - (y - r.top)) * elev.mpp;
+  erase.hit = erasePick(o, n.clone().negate(), 0, elev.far > 0 ? elev.far : Infinity, elev.mpp * 1.5, 0);
+  eraseRing(erase.hit, (P) => [r.left + r.width / 2 + P.clone().sub(elev.c).dot(R) / elev.mpp, r.top + r.height / 2 - (P.y - elev.c.y) / elev.mpp]);
+  if (!(erase.stroke && erase.hit && eraseOne(erase.hit))) return;
+  const sh = p.shot;                                         // until the view is redrawn, mark it on the picture there is
+  if (sh && sh.twist === elev.twist) {
+    const k = sh.img.width / Math.max(1, r.width) / sh.mpp, e = eraseEllipse(erase.hit, (P) => [sh.img.width / 2 + P.clone().sub(sh.c).dot(R) * k, sh.img.height / 2 - (P.y - sh.c.y) * k]), g = sh.img.getContext("2d");
+    g.save(); g.translate(e.x, e.y); g.rotate(e.ang); g.beginPath(); g.ellipse(0, 0, Math.max(2, e.a), Math.max(2, e.b), 0, 0, 7); g.fillStyle = "rgba(255,59,48,.5)"; g.fill(); g.restore();
+  }
+  eraseShow();
+}
+function evEraseMove(i, e) { erase.at = [i, e.clientX, e.clientY]; if (!splat || erase.raf) return; erase.raf = requestAnimationFrame(() => { erase.raf = 0; if (elev.on && elev.erase) evEraseStep(...erase.at); }); }
+function evEraseDown(i, e) {
+  if (!splat) return; const box = evPanels[i].box; box.setPointerCapture(e.pointerId); erase.stroke = { idx: [], was: [] }; evEraseStep(i, e.clientX, e.clientY);
+  const up = () => { box.removeEventListener("pointerup", up); box.removeEventListener("pointercancel", up); eraseEnd(); evLayout(); };
+  box.addEventListener("pointerup", up); box.addEventListener("pointercancel", up);
+}
+
 // ---------- Square up or follow the surface ----------
 // Near level ground or a near-plumb wall: build level/plumb (the usual), or follow the surface as it was scanned.
 const askPrefs = (() => { try { return JSON.parse(localStorage.getItem("masssplat-ask") || "{}"); } catch (e) { return {}; } })();
@@ -3666,7 +3833,7 @@ $("wDone").onclick = wizClose;
 $("bWiz").onclick = () => (wiz.open && !$("wiz").classList.contains("hidden") ? wizClose() : wizGo(splat ? 1 : 0));
 
 // handle for scripting and tests in the browser console
-window.MassSplat = { shStraight, evTouch, THREE, get camera() { return camera; }, persp, ortho, setParallel, controls, scene, spark, speed, lod, perf: perfText, fullOnScreen, pickAt: (x, y) => { setRay({ clientX: x, clientY: y }); return pickSplat(); }, fitSurface, findUp, scanBytes, elev, evOpen, evClose, evExport, evPanels, evSizes, evMapFit, evLine, evScanBox, evWallBox, evStreet, evSaveSplat, evSplatCount, scanPly, scanPlyPlan, SH_LEVELS, importModel, get models() { return models; }, modelGroup, shTurnMatrix, shTurned, SH_LEVELS, get splat() { return splat; }, get masses() { return masses; }, get voids() { return voids; }, healMeshes, processRemove, job, get removal() { return { waiting: waiting().length, voids: voids.length, cut: cutSaved.size, healed: healMeshes.size, faint: dimEdit.children.length, hiding: cutEdit.children.length }; }, get groundY() { return groundY; }, get poly() { return poly; }, writeSplat: (...a) => writeSplat(...a), get vcb() { return vcb; }, get level() { return level; }, get work() { return work; }, get wizStep() { return wiz.step; }, healNotes, paint, sampler: () => screenSampler(),
+window.MassSplat = { shStraight, evTouch, THREE, get camera() { return camera; }, persp, ortho, setParallel, controls, scene, spark, speed, lod, perf: perfText, fullOnScreen, pickAt: (x, y) => { setRay({ clientX: x, clientY: y }); return pickSplat(); }, fitSurface, findUp, scanBytes, elev, evOpen, evClose, evExport, evPanels, evSizes, evMapFit, evLine, evScanBox, evWallBox, evStreet, evSaveSplat, evSplatCount, erase, erasePick, eraseUndo, eraseState, evEraseStep, scanPly, scanPlyPlan, SH_LEVELS, importModel, get models() { return models; }, modelGroup, shTurnMatrix, shTurned, SH_LEVELS, get splat() { return splat; }, get masses() { return masses; }, get voids() { return voids; }, healMeshes, processRemove, job, get removal() { return { waiting: waiting().length, voids: voids.length, cut: cutSaved.size, healed: healMeshes.size, faint: dimEdit.children.length, hiding: cutEdit.children.length }; }, get groundY() { return groundY; }, get poly() { return poly; }, writeSplat: (...a) => writeSplat(...a), get vcb() { return vcb; }, get level() { return level; }, get work() { return work; }, get wizStep() { return wiz.step; }, healNotes, paint, sampler: () => screenSampler(),
   addMass(m) { pushHistory(); const n = { roof: "flat", pitch: 40, ridge: "w", kind: "mass", ...m, id: nextId++ }; masses.push(n); rebuild(); return n.id; },
   setMat(id, mat) { const m = byId(id); if (m) { m.mat = mat; rebuild(); updatePrompt(); } }, MATS };
 wizGo(0);

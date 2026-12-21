@@ -29,6 +29,18 @@ Built by Jake White Architecture.
   - **Undo** brings the boxes and the scan back. Apart from that it is final: there is nothing left to move or edit afterwards.
   - **Heal surfaces:** fills the hole with the surrounding ground. It copies the dominant texture as fine dots, follows the real ground height and fades out beyond the edge of the shape.
   - **Remove its shadow:** looks for the zone where the removed object's shadow fell and lightens it.
+- **Erase (X):** delete single Gaussians by hand - the strays that no box or rule catches.
+  - The Gaussian under the pointer is ringed in red. Click and it is gone; drag and they are rubbed out one after
+    another. Right-drag and the wheel still turn and zoom the view, so you can get close.
+  - What is "under the pointer" is worked out from the scan's own numbers: the nearest Gaussian the pointer's line
+    of sight passes through that is plainly visible there. Faint haze in front of something solid is passed over;
+    against empty sky it is picked.
+  - Ctrl+Z (or the Undo button) puts back the last click or drag, as often as you like.
+  - It also works in the **Elevations** (the **Erase** button there), which is often the easier place: no
+    perspective, and each view only reaches from its cut to Depth shown.
+  - Deleted Gaussians cast no shadow and are left out of **Save splat**. Which ones are deleted is kept in the
+    project file, and applied again when the project and the same scan file are opened. It works on the scan
+    itself, not on healed patches or clone-brush strokes.
 - **Bulge (B):** push the scan's surface out in a circle, or Shift+click to dent it in.
   - Set the radius and height in mm. The Edge slider runs from sharp (a flat-topped step) to bell (a smooth bell curve).
   - Moved splats are turned and stretched to follow the new surface. On steep or tall bulges, extra splats are added up the sides so no holes open.
@@ -58,7 +70,7 @@ Built by Jake White Architecture.
 - **View pair:** saves two matching images from the current camera, the clean scan and the scan with massing, ready to give an image model.
 - **Image:** saves the current view full screen.
 - Saved pictures always show the whole scan at full size, with the edges of the massing smoothed.
-- **Save / Open:** keeps the project as a `.json` file (masses, what has been removed, settings). The healing is worked out again when the project is opened, from the view it opens in.
+- **Save / Open:** keeps the project as a `.json` file (masses, what has been removed or erased, settings). The healing is worked out again when the project is opened, from the view it opens in.
 - **Model** (top bar): imports an **OBJ** or **FBX** model, for example a proposal drawn in CAD. Pick the model
   together with everything it points to in one go - the `.obj` with its `.mtl` and texture pictures, or the `.fbx`
   with its pictures (or drop them all on the window) - and it comes in with its colours, textures and
@@ -96,6 +108,10 @@ Built by Jake White Architecture.
     wall…** opens the plan large: click two points along a wall and the views turn the least they need to face it
     square on.
   - **Move centre**: while on, dragging in any view moves the spot all four look at. The wheel zooms all four.
+  - **Erase**: while on, a click in any view deletes the Gaussian under the pointer (ringed in red first) and a
+    drag rubs out one after another - for the last few strays that **Floaters** leaves. Only what that view shows
+    can be picked: behind its cut and within Depth shown. The deleted ones are marked red at once and the views
+    redraw without them. **Undo** (or Ctrl+Z) puts back the last click or drag; Esc switches Erase off.
   - Each view has its own cut: **Forward** steps it into the scene, past whatever stands in front, **Back** steps
     it out again (or type the distance). **Depth shown** is empty to start with: everything beyond the
     cut is drawn, however far. A number limits how far beyond the cut is drawn, which drops the distant
@@ -171,6 +187,7 @@ It can also be hosted on GitHub Pages as it is: turn on Pages for the `main` bra
 | B | Bulge (Shift+click to dent) | L | Line: footprint or split |
 | F | Flatten | M | Measure |
 | C | Clone brush | H | Hide all massing |
+| X | Erase single Gaussians | | |
 | [ ] | Brush radius | Q / E | Turn a mass |
 | Ctrl+Z | Undo | Del | Delete |
 | Shift (drawing) | Lock direction | Enter (drawing) | Apply typed size / close |
