@@ -72,15 +72,14 @@ Built by Jake White Architecture.
   - **Where they start.** The first time, MassSplat looks for the buildings in the scan (walls show up as flat
     splats standing upright, packed thick at wall height, where trees and hedges do not) and stands each elevation
     two metres in front of them, looking in: the building is drawn sharp, with the trees behind it as a backdrop
-    rather than in the way. The crop runs from just under the ground to a metre and a half clear of the highest roof or chimney, and **Depth shown** is set
-    to reach the far side of the scan, which leaves out the haze and far-off background beyond. If the 3D view was
+    rather than in the way. The crop runs from just under the ground to a metre and a half clear of the highest roof or chimney, and **Depth shown** is left
+    empty, so everything behind the cut is drawn, however far back. If the 3D view was
     zoomed in on one part of the scan, it is that part they stand round. It is a best guess - a hedge or a garden
     wall can be taken for a building - and everything it sets can be changed, most easily in the plan.
   - **In a street** (or a lane or yard, scanned by walking through it) they start down the middle of it instead.
     MassSplat knows a street by two lines of wall facing each other with paving between them and nothing scanned
     behind. The views are turned so the street runs across the plan; elev1 and elev3 stand on its centre line and
-    look at a frontage each, for its whole length, and are drawn to three metres behind the face of the wall and no
-    further (behind that there is only haze). elev2 and elev4 are sections across the street, a quarter of the way
+    look at a frontage each, for its whole length. elev2 and elev4 are sections across the street, a quarter of the way
     in from each end. **Floaters** starts on "hide more", since a street scan is full of haze. Standing outside such a scan would only show the backs of buildings nobody captured.
   - **The plan** is a small box floating over the four views, showing the scan from above with each elevation's
     cut line in its colour, numbered, with an arrow for the way it looks. elev1 always looks from the top of the
@@ -98,8 +97,13 @@ Built by Jake White Architecture.
     square on.
   - **Move centre**: while on, dragging in any view moves the spot all four look at. The wheel zooms all four.
   - Each view has its own cut: **Forward** steps it into the scene, past whatever stands in front, **Back** steps
-    it out again (or type the distance). **Depth shown** limits how far beyond the cut is drawn, which drops the
-    distant background.
+    it out again (or type the distance). **Depth shown** is empty to start with: everything beyond the
+    cut is drawn, however far. A number limits how far beyond the cut is drawn, which drops the distant
+    background - but every gap between nearer things then shows white instead of what stands behind it.
+  - View-dependent colour (the way a splat's colour changes with the angle it is seen from) is worked out as seen
+    straight on, the way an elevation shows it. A 3D view works it out from the camera's position; in an elevation
+    that would colour a tree off to one side, or foliage high above the camera, as if seen steeply from the side or
+    from below - angles the capture rarely saw, where the colour is guesswork and often far too pale.
   - **Floaters** hides the scan's haze while the elevations are open: the big soft splats that stand in for sky
     and blur, and strays hanging in mid-air, which smear across rooflines and upper windows when seen square on.
     The brick, slate and glazing bars of a building are made of small splats packed close together, so they stay.
