@@ -109,6 +109,8 @@ body.clean #cleanTip { display:block; }
 #evGrid { flex:1; min-height:0; position:relative; display:grid; grid-template-columns:1fr 1fr; grid-template-rows:1fr 1fr; gap:3px; }
 .ev { position:relative; overflow:hidden; background:#fff; min-width:0; min-height:0; touch-action:none; }
 .ev.moving { cursor:move; }
+.ev.erasing, body.erasing #view canvas { cursor:crosshair; }
+#eraseRing { position:fixed; display:none; pointer-events:none; z-index:30; box-sizing:border-box; border:1.5px solid #ff3b30; border-radius:50%; box-shadow:0 0 0 1px rgba(255,255,255,.9), inset 0 0 0 1px rgba(255,255,255,.6); }
 .ev canvas { position:absolute; inset:0; width:100%; height:100%; }
 .ev.stale::after { content:"drawing…"; position:absolute; left:50%; transform:translateX(-50%); top:8px; z-index:3; font-size:11px; color:#fff; background:rgba(22,24,28,.8); padding:2px 8px; border-radius:9px; }
 .evLabel { position:absolute; left:8px; top:8px; z-index:3; background:rgba(22,24,28,.88); color:#fff; padding:3px 9px; border-radius:5px; font-weight:600; font-size:12px; pointer-events:none; }
