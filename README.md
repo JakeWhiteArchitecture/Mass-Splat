@@ -29,6 +29,7 @@ Built by Jake White Architecture.
   - **Undo** brings the boxes and the scan back. Apart from that it is final: there is nothing left to move or edit afterwards.
   - **Heal surfaces:** fills the hole with the surrounding ground. It copies the dominant texture as fine dots, follows the real ground height and fades out beyond the edge of the shape.
   - **Remove its shadow:** looks for the zone where the removed object's shadow fell and lightens it.
+- **Original view:** once anything has been removed, the **Original** button in the top bar switches between the scan as it stands and as it was before the removals and healing, and holding **O** peeks at the original while the key is held. Nothing is re-processed or re-healed, so the switch back and forth is instant. Only the Remove boxes take part: erase, bulge, flatten and the clone brush stay as they are. Saved pictures, saved splats and the elevations always show the scan as it stands.
 - **Erase (X):** delete single Gaussians by hand - the strays that no box or rule catches.
   - The Gaussian under the pointer is ringed in red. Click and it is gone; drag and they are rubbed out one after
     another. Right-drag and the wheel still turn and zoom the view, so you can get close.
