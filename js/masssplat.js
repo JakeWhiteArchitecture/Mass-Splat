@@ -202,7 +202,7 @@ async function breathe(text) {
 // ---------- Splat ----------
 let splat = null, splatName = "";
 async function loadSplat(file) {
-  if (splat) { sshadow?.remove(splat); scene.remove(splat); splat.dispose?.(); splat = null; cutSaved.clear(); dropHeals(); erase.strokes = []; erase.stroke = erase.hit = erase.cache = null; erase.lodStale = false; eraseRing(null); }
+  if (splat) { sshadow?.remove(splat); scene.remove(splat); splat.dispose?.(); splat = null; cutSaved.clear(); dropHeals(); showingOriginal = false; peekOriginal = false; showOriginalUI(); erase.strokes = []; erase.stroke = erase.hit = erase.cache = null; erase.lodStale = false; eraseRing(null); }
   clearTimeout(lod.timer); lod.job++; lod.state = "none"; lod.wanted = false; speed.q = 1; speed.rest = speed.moveMs = 0;
   $("splatInfo").textContent = "Loading " + file.name + "…"; busy("Opening " + file.name + "…");
   const bytes = new Uint8Array(await file.arrayBuffer());
@@ -654,6 +654,7 @@ function scanEdited() {
 // Saved pictures are always full detail: full size and every splat. This is true while the view is still being drawn
 // light, or has only just gone back to full. It switches the view back to full, and the caller tries again shortly.
 function settling() {
+  setOriginal(false);   // saved pictures always show the scan as it stands, never the original view
   if (!speed.exporting) { speed.exporting = true; syncCuts(); speed.fullFrames = 0; }   // (no faint zones in a saved picture)
   speed.lastActive = performance.now();   // (exporting: draw in full whatever the mouse is doing)
   return speed.fullFrames < 2;
@@ -955,6 +956,7 @@ function boxMatrix(m) {
 // continuation; the image model repaints it anyway. Each void is healed once, from the view at the time, and the
 // result kept: healing again from another view would give a different patch.
 let voids = [];                       // { id, boxes: [box, ...], heal, unshadow }
+let showingOriginal = false, peekOriginal = false;   // (see "Original view" below: the scan as it was before removal)
 const healMeshes = new Map();         // void id -> its patch
 const healDone = new Set(), hideNow = new Set();   // voids already healed; voids still hidden by cutEdit
 let healTimer = null, voidSig = "[]";
@@ -988,7 +990,7 @@ async function healPending() {
       job.hold = false;
     }
     if (!voids.some((x) => x.id === v.id)) { mesh?.dispose?.(); continue; }   // undone meanwhile
-    if (mesh) { healMeshes.set(v.id, mesh); scene.add(mesh); }
+    if (mesh) { healMeshes.set(v.id, mesh); scene.add(mesh); mesh.visible = !showingOriginal; }
     note = "Removed" + (v.heal === false ? "" : mesh ? " and healed" : " (nothing found to heal it with)") + (healNotes[v.id] ? ". " + healNotes[v.id] : ".") + " Ctrl+Z brings it back.";
   }
   } finally { job.hold = false; busy(); }                   // whatever happens, hand the page back
@@ -1378,7 +1380,7 @@ function syncCuts() {
   const plain = speed.exporting || document.body.classList.contains("clean");
   const dim = plain ? [] : masses.filter((m) => m.kind === "remove");
   if (!plain && preview && preview.kind === "remove") dim.push(preview);
-  const cut = voids.filter((v) => hideNow.has(v.id)).flatMap((v) => v.boxes);
+  const cut = showingOriginal ? [] : voids.filter((v) => hideNow.has(v.id)).flatMap((v) => v.boxes);
   const sig = JSON.stringify([dim, cut]); if (sig === syncCuts.sig) return; syncCuts.sig = sig;
   for (const [edit, boxes, opacity] of [[dimEdit, dim, 0.5], [cutEdit, cut, 0]]) {
     for (const c of [...edit.children]) edit.remove(c);
@@ -1396,6 +1398,7 @@ function syncCuts() {
 const cutSaved = new Map();
 function applyDataCuts() {
   if (!splat?.packedSplats?.packedArray) return;
+  if (showingOriginal) { showingOriginal = false; peekOriginal = false; showOriginalUI(); }   // the scan is being re-cut under the original view: back to as it stands
   const ps = splat.packedSplats, arr = ps.packedArray, had = cutSaved.size > 0;
   for (const [i, w] of cutSaved) arr[i * 4] = w;
   cutSaved.clear();
@@ -1413,7 +1416,40 @@ function applyDataCuts() {
     });
   }
   ps.needsUpdate = true; splat.updateVersion?.(); sshadow?.invalidate(); scanEdited();
+  showOriginalUI();
 }
+// ---------- Original view ----------
+// Switch between the scan as it stands and as it was before anything was removed. The removed splats' own numbers are
+// kept in cutSaved, so showing the original is writing them back (and hiding the healed patches), and going back is
+// applyDataCuts again: nothing is re-processed or re-healed, so the switch is instant. Only the Remove boxes take part;
+// erase, bulge, flatten and the clone brush are left as they are. Saved pictures, saved splats and the elevations
+// always show the scan as it stands (they call setOriginal(false) first).
+function setOriginal(on) {
+  const ps = splat?.packedSplats, arr = ps?.packedArray;
+  on = !!on && !!arr && cutSaved.size > 0;
+  if (on === showingOriginal) { showOriginalUI(); return; }
+  showingOriginal = on;
+  if (!on) peekOriginal = false;
+  if (on) {
+    for (const [i, w] of cutSaved) arr[i * 4] = w;       // the originals back; cutSaved is kept for the way back
+    for (const hm of healMeshes.values()) hm.visible = false;
+    ps.needsUpdate = true; splat.updateVersion?.(); sshadow?.invalidate(); scanEdited();
+    updateHud("· showing the scan as it was before removal · O or the Original button goes back");
+  } else {
+    applyDataCuts();                                      // makes the removed splats transparent again
+    for (const hm of healMeshes.values()) hm.visible = true;
+    updateHud();
+  }
+  syncCuts();
+  showOriginalUI();
+}
+function showOriginalUI() {
+  const b = $("bOriginal"); if (!b) return;
+  b.classList.toggle("hidden", !(splat && cutSaved.size));
+  b.classList.toggle("on", showingOriginal);
+  $("bOriginalText").textContent = showingOriginal ? "Showing original" : "Original";
+}
+$("bOriginal").onclick = () => { peekOriginal = false; setOriginal(!showingOriginal); };
 const byId = (id) => masses.find((m) => m.id === id);
 function select(id) { selected = id; rebuild(); }
 function showSelected() {
@@ -2279,12 +2315,14 @@ addEventListener("keydown", (e) => {
   else if (e.key === "Tab") { e.preventDefault(); setDock(document.body.dataset.dock === "scan" ? "model" : "scan"); }
   else if (k === "v") setMode("select");
   else if (k === "p" && !keys.ctrl) setParallel(camera !== ortho);
+  else if (k === "o" && !keys.ctrl) { if (!showingOriginal && !peekOriginal) { peekOriginal = true; setOriginal(true); } }   // hold to peek at the scan before removal
   else if (k === "delete" || k === "backspace") deleteSelected();
   else if ((k === "q" || k === "e") && byId(selected)) {
     pushHistory(); byId(selected).rot += THREE.MathUtils.degToRad(k === "q" ? 5 : -5); rebuild();
   }
 });
-addEventListener("keyup", (e) => { keys.ctrl = e.ctrlKey || e.metaKey; keys.shift = e.shiftKey; if (e.key === "Shift") lockDir = null; });
+addEventListener("keyup", (e) => { keys.ctrl = e.ctrlKey || e.metaKey; keys.shift = e.shiftKey; if (e.key === "Shift") lockDir = null; if (e.key.toLowerCase() === "o" && peekOriginal) { peekOriginal = false; setOriginal(false); } });
+addEventListener("blur", () => { if (peekOriginal) { peekOriginal = false; setOriginal(false); } });   // don't stay peeking if the key-up is lost
 
 // ---------- Views and prompt ----------
 $("fov").onchange = (e) => {
@@ -2736,6 +2774,7 @@ async function evPump() {
 }
 function evOpen() {
   if (elev.on) return;
+  setOriginal(false);   // the elevations draw the scan as it stands
   elev.on = true; document.body.classList.add("elev"); $("elev").classList.remove("hidden"); $("bElev").classList.add("on");
   if (mode !== "select") setMode("select", true);
   if (selected != null) select(null);
@@ -3194,6 +3233,7 @@ function evSplatDialog() {
 }
 async function evSaveSplat(crop, opts = {}) {
   if (!splat?.packedSplats?.packedArray) return null;
+  setOriginal(false);   // a saved splat is the scan as it stands, never the original view
   const ply = (opts.as ?? $("evSplatAs").value) === "ply"; crop = crop && elev.on;
   $("evSplat").classList.add("hidden"); elev.gen++;
   busy("Writing the scan…", true); job.last = performance.now();
@@ -3833,7 +3873,7 @@ $("wDone").onclick = wizClose;
 $("bWiz").onclick = () => (wiz.open && !$("wiz").classList.contains("hidden") ? wizClose() : wizGo(splat ? 1 : 0));
 
 // handle for scripting and tests in the browser console
-window.MassSplat = { shStraight, evTouch, THREE, get camera() { return camera; }, persp, ortho, setParallel, controls, scene, spark, speed, lod, perf: perfText, fullOnScreen, pickAt: (x, y) => { setRay({ clientX: x, clientY: y }); return pickSplat(); }, fitSurface, findUp, scanBytes, elev, evOpen, evClose, evExport, evPanels, evSizes, evMapFit, evLine, evScanBox, evWallBox, evStreet, evSaveSplat, evSplatCount, erase, erasePick, eraseUndo, eraseState, evEraseStep, scanPly, scanPlyPlan, SH_LEVELS, importModel, get models() { return models; }, modelGroup, shTurnMatrix, shTurned, SH_LEVELS, get splat() { return splat; }, get masses() { return masses; }, get voids() { return voids; }, healMeshes, processRemove, job, get removal() { return { waiting: waiting().length, voids: voids.length, cut: cutSaved.size, healed: healMeshes.size, faint: dimEdit.children.length, hiding: cutEdit.children.length }; }, get groundY() { return groundY; }, get poly() { return poly; }, writeSplat: (...a) => writeSplat(...a), get vcb() { return vcb; }, get level() { return level; }, get work() { return work; }, get wizStep() { return wiz.step; }, healNotes, paint, sampler: () => screenSampler(),
+window.MassSplat = { shStraight, evTouch, THREE, get camera() { return camera; }, persp, ortho, setParallel, controls, scene, spark, speed, lod, perf: perfText, fullOnScreen, pickAt: (x, y) => { setRay({ clientX: x, clientY: y }); return pickSplat(); }, fitSurface, findUp, scanBytes, elev, evOpen, evClose, evExport, evPanels, evSizes, evMapFit, evLine, evScanBox, evWallBox, evStreet, evSaveSplat, evSplatCount, erase, erasePick, eraseUndo, eraseState, evEraseStep, scanPly, scanPlyPlan, SH_LEVELS, importModel, get models() { return models; }, modelGroup, shTurnMatrix, shTurned, SH_LEVELS, get splat() { return splat; }, get masses() { return masses; }, get voids() { return voids; }, healMeshes, processRemove, job, get removal() { return { waiting: waiting().length, voids: voids.length, cut: cutSaved.size, healed: healMeshes.size, faint: dimEdit.children.length, hiding: cutEdit.children.length }; }, get groundY() { return groundY; }, get poly() { return poly; }, writeSplat: (...a) => writeSplat(...a), get vcb() { return vcb; }, get level() { return level; }, get work() { return work; }, get wizStep() { return wiz.step; }, healNotes, paint, setOriginal, get showingOriginal() { return showingOriginal; }, sampler: () => screenSampler(),
   addMass(m) { pushHistory(); const n = { roof: "flat", pitch: 40, ridge: "w", kind: "mass", ...m, id: nextId++ }; masses.push(n); rebuild(); return n.id; },
   setMat(id, mat) { const m = byId(id); if (m) { m.mat = mat; rebuild(); updatePrompt(); } }, MATS };
 wizGo(0);
