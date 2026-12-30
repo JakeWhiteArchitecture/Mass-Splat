@@ -144,6 +144,20 @@ Built by Jake White Architecture.
     takes one building or one street out of a larger scan as a clean splat of its own; or **The whole scan**. The
     box says how many splats each would hold. The file is level and to scale, in the same place as the original, and
     the scan you have open is not changed.
+- **Plan** (top bar): splits the screen into two parallel views side by side - a **plan**, looking straight down,
+  and a **ceiling**, looking straight up - to crop and export to scale. Both keep one orientation (the scan's -z at
+  the top, +x to the right); the ceiling's picture is mirrored to match, as a reflected ceiling plan is.
+  - **Lift and Drop** (at the foot of each view, or type a height) move that view's camera up and down, in steps of
+    0.25 m (Shift: 1 m). The plan shows everything below its camera, so dropping it slices the scan lower, the way a
+    floor plan is cut at head height; the ceiling shows everything above its camera. Each view cuts at its own
+    height, so the plan can be cut at 1.2 m while the ceiling looks up from 2.7 m.
+  - The first time, the views fit the scan: the plan's camera starts just above its highest splats, so everything
+    shows, and the ceiling's halfway up. **Floaters** starts on "hide more", since haze smears over everything seen
+    from above or below.
+  - Wheel zooms both views together, dragging moves the centre they share, and the dashed frame is each view's crop.
+    **Export…** asks for a drawing scale and a resolution, shows the pixel size of each picture, and saves the PNGs
+    at full detail on white, with the resolution written into the files so they place at true scale. Files are named
+    like `scan-plan-1to100.png` and `scan-ceiling-1to100.png`.
 - **Perspective / Parallel** (top bar, or `P`): switches between an ordinary perspective view and a parallel one
   (no perspective - things do not get smaller with distance), from the same viewpoint, and back again.
 - **Export .glb:** exports the massing for use in other 3D software.
@@ -208,7 +222,7 @@ It can also be hosted on GitHub Pages as it is: turn on Pages for the `main` bra
 - Bulge and flatten scan every splat on each click: about 0.3 s on a 0.8 million splat scan, slower on much bigger ones.
 - The lighter drawing for big scans speeds up orbiting, panning, zooming and dragging. It does not speed up opening a scan or the tools above. The thinned-out copy is built in the background (a few seconds per million splats) when a scan is opened, and again after each edit to the scan. Until it is ready the whole scan is drawn.
 - On screen, the edges of the massing are not smoothed (anti-aliased), because that slows the scan down a good deal. Settings has "Smooth edges on screen (slower)" to turn it on; it takes effect the next time the page is opened. Saved pictures are smoothed either way.
-- The four elevations and the plan are still pictures, redrawn one after another whenever something changes, and
+- The four elevations, their small plan, and the plan and ceiling views are still pictures, redrawn one after another whenever something changes, and
   always from the whole scan rather than the lighter copy, so that what you crop is what will be exported: a big
   scan takes a moment to catch up (and a good while without a graphics card). One exported picture can be at most 8,192 pixels a side (less on some graphics
   cards); a longer elevation has to be split into pieces. Pieces are drawn one at a time, so a large export takes
