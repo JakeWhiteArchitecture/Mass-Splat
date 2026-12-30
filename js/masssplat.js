@@ -157,7 +157,7 @@ function setParallel(on) {
 }
 // How far away the camera is, for things that scale with it (in parallel view: how far a perspective one would be).
 const camDist = (p) => Math.max(1e-3, camera.position.distanceTo(p));
-addEventListener("resize", () => { if (elev.on) evTouch(); else resize(); }); resize();
+addEventListener("resize", () => { if (elev.on) evTouch(); else if (plan.on) plTouch(); else resize(); }); resize();
 renderer.setAnimationLoop(frame);   // see "Speed" below
 
 // ---------- Working note ----------
@@ -273,6 +273,7 @@ addEventListener("drop", (e) => {
   e.preventDefault();
   const f = e.dataTransfer.files[0]; if (!f) return;
   if (elev.on) evClose();
+  if (plan.on) plClose();
   if ([...e.dataTransfer.files].some((x) => /\.(obj|fbx)$/i.test(x.name))) return importModel([...e.dataTransfer.files]);
   if (f.name.endsWith(".json")) openProject(f); else loadSplat(f);
 });
@@ -565,7 +566,7 @@ $("smoothEdges").onchange = (e) => {
 };
 
 function frame() {
-  if (job.hold || elev.on) { speed.lastFrame = performance.now(); return; }   // mid-job: leave the picture as it is, all the time goes to the job (and the four elevations draw themselves)
+  if (job.hold || elev.on || plan.on) { speed.lastFrame = performance.now(); return; }   // mid-job: leave the picture as it is, all the time goes to the job (and the elevations and plan draw themselves)
   const now = performance.now(), dt = now - speed.lastFrame; speed.lastFrame = now;
   controls.update();
   // "moving" means a drag in the view, or the camera turning or shifting by more than about a tenth of a degree this
@@ -2288,6 +2289,7 @@ addEventListener("keydown", (e) => {
   // typing in a text or number box, or choosing from a list, isn't a shortcut; ticking a box shouldn't block them
   if (e.target.matches("input[type=number],input[type=text],textarea,select")) return;
   if (elev.on) return evKey(e);
+  if (plan.on) return plKey(e);
   // typed sizes while drawing (millimetres), SketchUp style
   if (drawingNow()) {
     if (/^[0-9.,]$/.test(e.key)) { vcb += e.key; updateHud(); e.preventDefault(); return; }
@@ -2395,7 +2397,7 @@ function applySplatState(s) {
   splat.position.fromArray(s.position); splat.quaternion.fromArray(s.quaternion); splat.scale.setScalar(s.scale);
 }
 $("bSave").onclick = () => {
-  const data = { app: "MassSplat", version: 1, level, groundY, splat: splatState(), masses, voids, nextId, paint: paint.strokes, erased: eraseState(), models: models.map(modelState), elevations: evState(),
+  const data = { app: "MassSplat", version: 1, level, groundY, splat: splatState(), masses, voids, nextId, paint: paint.strokes, erased: eraseState(), models: models.map(modelState), elevations: evState(), plan: plState(),
     camera: { position: camera.position.toArray(), target: controls.target.toArray(), fov: persp.fov, parallel: camera === ortho } };
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 1)], { type: "application/json" }));
@@ -2408,6 +2410,7 @@ async function openProject(file) {
   paint.strokes = d.paint || []; rebuildPaint();
   eraseRestoreAll(); erase.pending = d.erased || null; eraseApplyPending();
   evApply(d.elevations);
+  plApply(d.plan);
   pendingModels = d.models || []; for (const m of models) applyModelState(m);
   if (pendingModels.some((pm) => !models.some((m) => m.name === pm.name))) setTimeout(() => updateHud("This project used " + pendingModels.map((pm) => pm.name).join(", ") + ": import it again (Model) and it goes back where it was."), 600);
   masses = d.masses || []; voids = d.voids || []; nextId = d.nextId || masses.length + 1; groundY = d.groundY ?? d.level ?? 0; setLevel(d.level || 0);
@@ -2688,13 +2691,13 @@ function evAim(i, l, r, b, t) {
 }
 // Draw the scene from the elevation camera at W x H on the main drawing surface, and keep at it until the splats are
 // in order for that view (and, for an export, until the whole scan is on screen). False if called off part-way.
-async function evShoot(W, H, off, full, span) {
+async function evShoot(W, H, off, full, span, centre) {
   // Always the whole scan, never the thinned-out copy: these are still pictures to judge a drawing by, and the
   // thinning is worked out for a view with perspective (from here it would leave only a few thousand splats).
   if (splat?.enableLod) { splat.enableLod = false; splat.raycastIndices = undefined; }
   if (renderer.getPixelRatio() !== 1) renderer.setPixelRatio(1);
   const sz = renderer.getSize(new THREE.Vector2()); if (sz.x !== W || sz.y !== H) renderer.setSize(W, H, false);
-  placeSun(elev.c, span ?? Math.max(evCam.right - evCam.left, evCam.top - evCam.bottom) / 2); syncShadows();
+  placeSun(centre ?? elev.c, span ?? Math.max(evCam.right - evCam.left, evCam.top - evCam.bottom) / 2); syncShadows();
   const t0 = performance.now(), nap = (ms) => new Promise((r) => setTimeout(r, ms)); let draws = 0, waits = 0;
   for (let clean = 0; draws < 120 && clean < 2;) {
     updateShadows(); renderer.render(scene, evCam); draws++;
@@ -2774,6 +2777,7 @@ async function evPump() {
 }
 function evOpen() {
   if (elev.on) return;
+  if (plan.on) plClose();
   setOriginal(false);   // the elevations draw the scan as it stands
   elev.on = true; document.body.classList.add("elev"); $("elev").classList.remove("hidden"); $("bElev").classList.add("on");
   if (mode !== "select") setMode("select", true);
@@ -2807,7 +2811,7 @@ const evTidyLevels = [null, { big: 0.6, lone: 6 }, { big: 0.3, lone: 15 }, { big
 function evTidy() {
   const ps = splat?.packedSplats, arr = ps?.packedArray; if (!arr) { evTidySaved.clear(); return; }
   const had = evTidySaved.size > 0; for (const [i, w] of evTidySaved) arr[i * 4] = w; evTidySaved.clear();
-  const lv = elev.on ? evTidyLevels[elev.tidy] : null;
+  const lv = elev.on ? evTidyLevels[elev.tidy] : plan.on ? evTidyLevels[plan.tidy] : null;
   if (lv) {
     const s = splat.scale.x, cell = 0.5 / s, count = new Map();
     const key = (c) => { const x = Math.floor(c.x / cell) + 512, y = Math.floor(c.y / cell) + 512, z = Math.floor(c.z / cell) + 512; return x < 0 || y < 0 || z < 0 || x > 1023 || y > 1023 || z > 1023 ? -1 : x + y * 1024 + z * 1048576; };
@@ -3342,6 +3346,235 @@ async function evExport(opts = {}) {
   return files;
 }
 
+// ---------- Plan and ceiling ----------
+// Two panels side by side, drawn with the same still-picture machinery as the elevations. The plan looks straight
+// down from its camera's height: everything below the cut is drawn, so dropping the camera slices the scan lower,
+// the way a floor plan is cut at head height. The ceiling looks straight up from its own height: everything above
+// it is drawn. The ceiling's picture is mirrored left to right, so both panels keep one orientation - the scan's
+// -z at the top, +x to the right - and what stands on one side in the plan stands on the same side in the ceiling.
+const plan = { on: false, set: false, c: new THREE.Vector3(), mpp: 0.02,
+  h: [3, 2.4],                                     // each camera's height above the ground (m): the plan looks down from h[0], the ceiling up from h[1]
+  l: [-5, -5], r: [5, 5], t: [3, 3], b: [-3, -3],   // each panel's crop, in metres from the centre, along screen-right and screen-up
+  mass: true, tidy: 2, scale: 100, dpi: 150, gen: 0, hover: 0 };
+const PL = [
+  { name: "plan", col: "#1f6feb", down: true },
+  { name: "ceiling", col: "#8b3fd9", down: false },
+];
+const PL_R = new THREE.Vector3(1, 0, 0), PL_U = new THREE.Vector3(0, 0, -1);   // screen-right and screen-up in the scan, the same for both panels
+const plPanels = [], plDirty = new Set();
+let plBusy = false, plKeep = null;
+PL.forEach((v, i) => {
+  const box = document.createElement("div"); box.className = "ev";
+  box.innerHTML = `<canvas></canvas><div class="evCrop"><i class="t" title="Drag: top of this crop"></i><i class="b" title="Drag: bottom of this crop"></i><i class="l" title="Drag: left edge of this crop"></i><i class="r" title="Drag: right edge of this crop"></i></div>
+    <span class="evDim"></span>
+    <div class="evLabel" style="border-left:4px solid ${v.col}">${v.name}</div>
+    <div class="evCut"><button class="btn" data-h="-1" title="Drop the camera a step (Shift: 1 m): the ${v.name} cuts lower, showing everything ${v.down ? "below a lower plane" : "above a lower plane"}">▼ Drop</button><input type="number" step="0.25" title="The camera's height above the ground, in metres. The ${v.name} shows everything ${v.down ? "below" : "above"} it."><span>m</span><button class="btn" data-h="1" title="Lift the camera a step (Shift: 1 m): the ${v.name} cuts higher, showing everything ${v.down ? "below a higher plane" : "above a higher plane"}">Lift ▲</button></div>`;
+  $("plGrid").appendChild(box);
+  const p = { box, canvas: box.querySelector("canvas"), crop: box.querySelector(".evCrop"), dim: box.querySelector(".evDim"), hIn: box.querySelector(".evCut input"), shot: null };
+  p.ctx = p.canvas.getContext("2d"); plPanels.push(p);
+  box.addEventListener("pointerenter", () => (plan.hover = i));
+  box.addEventListener("pointerleave", () => { if (plan.hover === i) plan.hover = 0; });
+  box.addEventListener("wheel", (e) => { e.preventDefault(); plan.mpp = Math.min(2, Math.max(0.0005, plan.mpp * Math.pow(1.0015, e.deltaY))); plTouch(); }, { passive: false });
+  // the crop frame's edges (the crop is an overlay: it sets what an export saves, not what the panel draws)
+  p.crop.addEventListener("pointerdown", (e) => {
+    const edge = e.target.tagName === "I" ? e.target.className : ""; if (!edge) return;
+    e.stopPropagation(); e.preventDefault(); const h = e.target; h.setPointerCapture(e.pointerId);
+    const move = (ev) => {
+      const r = box.getBoundingClientRect(), x = (ev.clientX - r.left - r.width / 2) * plan.mpp, y = (r.height / 2 - (ev.clientY - r.top)) * plan.mpp, min = 24 * plan.mpp;
+      if (edge === "t") plan.t[i] = Math.max(plan.b[i] + min, y); if (edge === "b") plan.b[i] = Math.min(plan.t[i] - min, y);
+      if (edge === "l") plan.l[i] = Math.min(plan.r[i] - min, x); if (edge === "r") plan.r[i] = Math.max(plan.l[i] + min, x);
+      plLayout();
+    };
+    const up = () => { h.removeEventListener("pointermove", move); h.removeEventListener("pointerup", up); };
+    h.addEventListener("pointermove", move); h.addEventListener("pointerup", up);
+  });
+  // drag the picture to move the centre both panels look at
+  box.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0 || e.target.closest(".evCut")) return;
+    box.setPointerCapture(e.pointerId); let last = [e.clientX, e.clientY];
+    const move = (ev) => { const dx = (ev.clientX - last[0]) * plan.mpp, dy = (ev.clientY - last[1]) * plan.mpp; last = [ev.clientX, ev.clientY];
+      plan.c.addScaledVector(PL_R, -dx).addScaledVector(PL_U, dy); plTouch(); };
+    const up = () => { box.removeEventListener("pointermove", move); box.removeEventListener("pointerup", up); };
+    box.addEventListener("pointermove", move); box.addEventListener("pointerup", up);
+  });
+  box.querySelectorAll("[data-h]").forEach((b) => (b.onclick = (e) => { plan.h[i] = Math.max(0, plan.h[i] + +b.dataset.h * (e.shiftKey ? 1 : 0.25)); plTouch([i]); }));
+  p.hIn.onchange = () => { plan.h[i] = Math.max(0, +p.hIn.value || 0); plTouch([i]); };
+});
+// Point the camera for panel i at the centre: the plan stands at its height looking down, the ceiling at its own
+// looking up. l, r, b, t are in metres from the centre, in the panel's displayed orientation; the ceiling's camera
+// sees its left and right the other way round, because its picture is mirrored to keep the plan's orientation.
+function plAim(i, l, r, b, t) {
+  evCam.position.set(plan.c.x, groundY + plan.h[i], plan.c.z);
+  evCam.up.copy(PL_U);
+  evCam.lookAt(plan.c.x, evCam.position.y + (PL[i].down ? -1 : 1), plan.c.z);
+  Object.assign(evCam, PL[i].down ? { left: l, right: r } : { left: -r, right: -l }, { bottom: b, top: t, near: 0.001, far: 1e5, zoom: 1 });
+  evCam.updateProjectionMatrix(); evCam.updateMatrixWorld(true);
+}
+// Copy the drawing surface into a canvas, mirrored for the ceiling so it keeps the plan's orientation.
+function plDraw(ctx, i, W, H) {
+  ctx.save();
+  if (!PL[i].down) { ctx.translate(W, 0); ctx.scale(-1, 1); }
+  ctx.drawImage(renderer.domElement, 0, 0, W, H);
+  ctx.restore();
+}
+// The crop frames and read-outs, from the numbers.
+function plLayout() {
+  plPanels.forEach((p, i) => {
+    const pw = p.box.clientWidth, ph = p.box.clientHeight, m = plan.mpp;
+    const x0 = pw / 2 + plan.l[i] / m, x1 = pw / 2 + plan.r[i] / m, y0 = ph / 2 - plan.t[i] / m, y1 = ph / 2 - plan.b[i] / m;
+    Object.assign(p.crop.style, { left: x0 + "px", top: y0 + "px", width: x1 - x0 + "px", height: y1 - y0 + "px" });
+    p.dim.textContent = `${(plan.r[i] - plan.l[i]).toFixed(2)} × ${(plan.t[i] - plan.b[i]).toFixed(2)} m`;
+    if (document.activeElement !== p.hIn) p.hIn.value = +plan.h[i].toFixed(2);
+  });
+  $("plMass").checked = plan.mass; $("plTidy").value = plan.tidy;
+  if (!$("plExport").classList.contains("hidden")) plDialog();
+}
+// Something changed: redraw these panels (both unless told). Until each is redrawn, its last picture is slid and
+// scaled to where it now belongs, so zooming and panning answer at once.
+function plTouch(which) {
+  plan.gen++; (which ?? [0, 1]).forEach((i) => plDirty.add(i));
+  plLayout();
+  plPanels.forEach((p, i) => {
+    p.box.classList.toggle("stale", plDirty.has(i));
+    const sh = p.shot; if (!sh || !plDirty.has(i)) return;
+    const pw = p.canvas.width, ph = p.canvas.height, k = sh.mpp / plan.mpp, px = pw / Math.max(1, p.box.clientWidth) / plan.mpp;
+    const d = sh.c.clone().sub(plan.c), w = sh.img.width * k, h = sh.img.height * k;
+    p.ctx.fillStyle = "#fff"; p.ctx.fillRect(0, 0, pw, ph);
+    p.ctx.drawImage(sh.img, pw / 2 + d.dot(PL_R) * px - w / 2, ph / 2 - d.dot(PL_U) * px - h / 2, w, h);
+  });
+  plPump();
+}
+async function plPump() {
+  if (plBusy || !plan.on) return; plBusy = true;
+  try {
+    while (plan.on && !job.on) {
+      if (!plDirty.size) break;
+      const g = plan.gen; await new Promise((r) => setTimeout(r, 60));
+      if (g !== plan.gen || !plan.on || job.on) continue;    // still being changed: wait for it to stop
+      const off = () => g !== plan.gen || !plan.on; if (!plDirty.size) break;
+      const i = plDirty.has(plan.hover) ? plan.hover : [...plDirty][0];
+      const p = plPanels[i], pw = p.box.clientWidth, ph = p.box.clientHeight, W = Math.max(2, Math.round(pw * fullPR)), H = Math.max(2, Math.round(ph * fullPR)), m = plan.mpp;
+      plAim(i, -pw / 2 * m, pw / 2 * m, -ph / 2 * m, ph / 2 * m);
+      if (!(await evShoot(W, H, off, false, undefined, plan.c))) continue;
+      if (p.canvas.width !== W || p.canvas.height !== H) { p.canvas.width = W; p.canvas.height = H; }
+      plDraw(p.ctx, i, W, H);
+      const img = p.shot?.img ?? document.createElement("canvas"); img.width = W; img.height = H;
+      plDraw(img.getContext("2d"), i, W, H);
+      p.shot = { c: plan.c.clone(), mpp: m, img };
+      plDirty.delete(i); p.box.classList.remove("stale");
+    }
+  } finally { plBusy = false; }
+}
+// First time: fit the scan. The centre is the middle of it in plan and the crop a little clear of its edges; the
+// plan's camera starts just above its highest splats, so everything shows, and the ceiling's halfway up, so the
+// top half shows. Both are there to be lifted and dropped.
+function plFit() {
+  const sb = evScanBox(), pw = plPanels[0].box.clientWidth || 500, ph = plPanels[0].box.clientHeight || 300;
+  if (!sb) { plan.c.set(controls.target.x, groundY, controls.target.z); return; }
+  const b = sb.inner;
+  plan.c.set((b.x0 + b.x1) / 2, groundY, (b.z0 + b.z1) / 2);
+  const w = Math.max(0.5, b.x1 - b.x0), d = Math.max(0.5, b.z1 - b.z0);
+  plan.mpp = Math.max(w / (pw * 0.86), d / (ph * 0.86), 0.0005);
+  for (let i = 0; i < 2; i++) { plan.l[i] = -w / 2 - 0.5; plan.r[i] = w / 2 + 0.5; plan.b[i] = -d / 2 - 0.5; plan.t[i] = d / 2 + 0.5; }
+  const ys = []; for (let k = 1; k < sb.pts.length; k += 3) ys.push(sb.pts[k]);
+  ys.sort((a, c) => a - c);
+  const hi = ys.length > 10 ? evPc(ys, 0.999) : groundY + 3;
+  plan.h[0] = Math.max(0.5, hi - groundY + 0.5);
+  plan.h[1] = Math.max(0.3, (hi - groundY) / 2);
+}
+function plOpen() {
+  if (plan.on) return;
+  if (elev.on) evClose();
+  setOriginal(false);   // the plan draws the scan as it stands
+  plan.on = true; document.body.classList.add("plan"); $("planView").classList.remove("hidden"); $("bPlan").classList.add("on");
+  if (mode !== "select") setMode("select", true);
+  if (selected != null) select(null);
+  if (!plan.set) { plFit(); plan.set = true; }
+  const hide = [grid, guides, markers, removeGroup, partGlow];
+  plKeep = { vis: [...hide, massGroup, modelGroup].map((o) => [o, o.visible]), bg: scene.background, radial: spark.sortRadial };
+  hide.forEach((o) => (o.visible = false)); massGroup.visible = modelGroup.visible = plan.mass;
+  scene.background = new THREE.Color(0xffffff); spark.sortRadial = false;
+  speed.exporting = true; syncCuts();                        // (no faint "waiting to be removed" zones in a plan)
+  evTidy(); shStraight.on = true;
+  plTouch();
+}
+function plClose() {
+  if (!plan.on) return;
+  $("plExport").classList.add("hidden");
+  plan.on = false; plan.gen++; plDirty.clear(); document.body.classList.remove("plan"); $("planView").classList.add("hidden"); $("bPlan").classList.remove("on");
+  evTidy(); shStraight.on = false;                           // (the floaters come back, and the colour as seen from the camera)
+  for (const [o, v] of plKeep.vis) o.visible = v; scene.background = plKeep.bg; spark.sortRadial = plKeep.radial;
+  speed.exporting = false; syncCuts();
+  renderer.setPixelRatio(fullPR); speed.pr = fullPR; resize(); spark.sortedCenter.set(1e9, 1e9, 1e9);
+}
+function plKey(e) {
+  if (e.key === "Escape") { if (!$("plExport").classList.contains("hidden")) $("plExport").classList.add("hidden"); else plClose(); }
+  else return; e.preventDefault();
+}
+$("bPlan").onclick = () => (plan.on ? plClose() : plOpen());
+$("plDone").onclick = plClose;
+$("plMass").onchange = (e) => { plan.mass = e.target.checked; massGroup.visible = modelGroup.visible = plan.mass; plTouch(); };
+$("plTidy").onchange = (e) => { plan.tidy = +e.target.value; evTidy(); plTouch(); };
+// Export: a drawing scale and a resolution turn each panel's crop, which is in metres, into pixels. The files carry
+// their resolution, so they place at true scale.
+function plSizes() {
+  const ppm = plan.dpi / 0.0254 / plan.scale;
+  const v = PL.map((e, i) => ({ w: Math.max(1, Math.round((plan.r[i] - plan.l[i]) * ppm)), h: Math.max(1, Math.round((plan.t[i] - plan.b[i]) * ppm)) }));
+  return { ppm, v, big: Math.max(...v.map((x) => Math.max(x.w, x.h))) };
+}
+function plDialog() {
+  const z = plSizes(), max = evMaxPx();
+  for (const [id, v] of [["plScale", plan.scale], ["plDpi", Math.round(plan.dpi * 10) / 10]]) if (document.activeElement !== $(id)) $(id).value = v;
+  $("plList").innerHTML = PL.map((e, i) => { const x = z.v[i], wm = plan.r[i] - plan.l[i], hm = plan.t[i] - plan.b[i];
+    return `<div><span>${e.name}</span><b>${x.w.toLocaleString()} × ${x.h.toLocaleString()} px</b><i>${wm.toFixed(2)} × ${hm.toFixed(2)} m · ${(wm / plan.scale * 1000).toFixed(0)} × ${(hm / plan.scale * 1000).toFixed(0)} mm on paper · camera at ${plan.h[i].toFixed(2)} m</i></div>`; }).join("");
+  $("plWarn").textContent = z.big > max ? `Too large for this graphics card (${max.toLocaleString()} px a side at most): lower the resolution, use a smaller scale, or tighten the crop.` : "";
+  $("plGo").disabled = z.big > max;
+}
+$("plExportBtn").onclick = () => { $("plExport").classList.remove("hidden"); plDialog(); };
+$("plCancel").onclick = () => $("plExport").classList.add("hidden");
+$("plScale").oninput = (e) => { const v = +e.target.value; if (v > 0) { plan.scale = v; plDialog(); } };
+$("plDpi").oninput = (e) => { const v = +e.target.value; if (v > 0) { plan.dpi = v; plDialog(); } };
+$("plGo").onclick = () => plExport();
+async function plExport(opts = {}) {
+  const z = plSizes(), base = (splatName.replace(/\.[^.]+$/, "") || "site"), files = [];
+  if (z.big > evMaxPx()) return files;
+  $("plExport").classList.add("hidden"); plan.gen++;
+  busy("Drawing the plan and ceiling…", true);
+  while (plBusy) await new Promise((r) => setTimeout(r, 30));
+  const lodWas = splat?.enableLod, mpr = spark.maxPixelRadius;
+  try {
+    if (splat && splat.enableLod) splat.enableLod = false;    // every splat, not the thinned copy
+    spark.maxPixelRadius = mpr * Math.max(1, z.ppm * plan.mpp / fullPR);   // (Spark caps a splat's size in pixels)
+    for (let i = 0; i < 2; i++) {
+      const W = z.v[i].w, H = z.v[i].h;
+      $("busyText").textContent = `Drawing the ${PL[i].name}…`;
+      plAim(i, plan.l[i], plan.r[i], plan.b[i], plan.t[i]);
+      const span = Math.max(Math.abs(plan.l[i]), Math.abs(plan.r[i]), Math.abs(plan.t[i]), Math.abs(plan.b[i]), 2);
+      if (!(await evShoot(W, H, null, true, span, plan.c))) continue;
+      const cv = document.createElement("canvas"); cv.width = W; cv.height = H;
+      plDraw(cv.getContext("2d"), i, W, H);
+      const blob = await new Promise((r) => cv.toBlob(r, "image/png")), bytes = pngWithDpi(new Uint8Array(await blob.arrayBuffer()), plan.dpi);
+      const name = `${base}-${PL[i].name}-1to${plan.scale}.png`;
+      files.push({ name, width: W, height: H, bytes: opts.quiet ? bytes : undefined });
+      if (!opts.quiet) { saveBytes(bytes, name, "image/png"); await new Promise((r) => setTimeout(r, 350)); }
+    }
+  } catch (e) { console.warn("plan export failed", e); setTimeout(() => alert("Could not export the plan: " + (e.message || e)), 50); }
+  finally {
+    if (splat && lodWas != null) splat.enableLod = lodWas; spark.maxPixelRadius = mpr;
+    busy(); if (plan.on) plTouch();
+  }
+  return files;
+}
+// In the project file: where the plan and ceiling were left.
+const plState = () => (plan.set ? { c: plan.c.toArray(), mpp: plan.mpp, h: plan.h, l: plan.l, r: plan.r, t: plan.t, b: plan.b, mass: plan.mass, tidy: plan.tidy, scale: plan.scale, dpi: plan.dpi } : undefined);
+function plApply(d) {
+  if (!d) return;
+  plan.c.fromArray(d.c); for (const k of ["mpp", "mass", "tidy", "scale", "dpi"]) if (d[k] != null) plan[k] = d[k];
+  for (const k of ["h", "l", "r", "t", "b"]) if (d[k]) plan[k] = [...d[k]];
+  plan.set = true;
+  if (plan.on) { evTidy(); plTouch(); }
+}
+
 // ---------- Save the scan as edited ----------
 // One .spz file holding the scan as it now stands: removed parts left out, bulges and flattening as edited, healed
 // patches and clone-brush strokes added in. It is written the way it sits here (level, to scale, ground at zero,
@@ -3873,7 +4106,7 @@ $("wDone").onclick = wizClose;
 $("bWiz").onclick = () => (wiz.open && !$("wiz").classList.contains("hidden") ? wizClose() : wizGo(splat ? 1 : 0));
 
 // handle for scripting and tests in the browser console
-window.MassSplat = { shStraight, evTouch, THREE, get camera() { return camera; }, persp, ortho, setParallel, controls, scene, spark, speed, lod, perf: perfText, fullOnScreen, pickAt: (x, y) => { setRay({ clientX: x, clientY: y }); return pickSplat(); }, fitSurface, findUp, scanBytes, elev, evOpen, evClose, evExport, evPanels, evSizes, evMapFit, evLine, evScanBox, evWallBox, evStreet, evSaveSplat, evSplatCount, erase, erasePick, eraseUndo, eraseState, evEraseStep, scanPly, scanPlyPlan, SH_LEVELS, importModel, get models() { return models; }, modelGroup, shTurnMatrix, shTurned, SH_LEVELS, get splat() { return splat; }, get masses() { return masses; }, get voids() { return voids; }, healMeshes, processRemove, job, get removal() { return { waiting: waiting().length, voids: voids.length, cut: cutSaved.size, healed: healMeshes.size, faint: dimEdit.children.length, hiding: cutEdit.children.length }; }, get groundY() { return groundY; }, get poly() { return poly; }, writeSplat: (...a) => writeSplat(...a), get vcb() { return vcb; }, get level() { return level; }, get work() { return work; }, get wizStep() { return wiz.step; }, healNotes, paint, setOriginal, get showingOriginal() { return showingOriginal; }, sampler: () => screenSampler(),
+window.MassSplat = { shStraight, evTouch, THREE, get camera() { return camera; }, persp, ortho, setParallel, controls, scene, spark, speed, lod, perf: perfText, fullOnScreen, pickAt: (x, y) => { setRay({ clientX: x, clientY: y }); return pickSplat(); }, fitSurface, findUp, scanBytes, elev, evOpen, evClose, evExport, plan, plOpen, plClose, plExport, plState, plApply, plAim, evPanels, evSizes, evMapFit, evLine, evScanBox, evWallBox, evStreet, evSaveSplat, evSplatCount, erase, erasePick, eraseUndo, eraseState, evEraseStep, scanPly, scanPlyPlan, SH_LEVELS, importModel, get models() { return models; }, modelGroup, shTurnMatrix, shTurned, SH_LEVELS, get splat() { return splat; }, get masses() { return masses; }, get voids() { return voids; }, healMeshes, processRemove, job, get removal() { return { waiting: waiting().length, voids: voids.length, cut: cutSaved.size, healed: healMeshes.size, faint: dimEdit.children.length, hiding: cutEdit.children.length }; }, get groundY() { return groundY; }, get poly() { return poly; }, writeSplat: (...a) => writeSplat(...a), get vcb() { return vcb; }, get level() { return level; }, get work() { return work; }, get wizStep() { return wiz.step; }, healNotes, paint, setOriginal, get showingOriginal() { return showingOriginal; }, sampler: () => screenSampler(),
   addMass(m) { pushHistory(); const n = { roof: "flat", pitch: 40, ridge: "w", kind: "mass", ...m, id: nextId++ }; masses.push(n); rebuild(); return n.id; },
   setMat(id, mat) { const m = byId(id); if (m) { m.mat = mat; rebuild(); updatePrompt(); } }, MATS };
 wizGo(0);
